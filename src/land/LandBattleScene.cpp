@@ -525,6 +525,10 @@ static const char* LandArmyModel(const char* vanilla, const char* stem)
     if (!IsDcEnabled(DC_LandBattles) || s_landArmyLetter == 's') {
         return vanilla;
     }
+    // England, France and the Netherlands are upstream's FIX_NationUniforms too: its switch turns them off here as well.
+    if (s_landArmyLetter != 'j' && s_landArmyLetter != 'v' && !IsFixEnabled(FIX_NationUniforms)) {
+        return vanilla;
+    }
     s_landArmyModel.Format("%s_%c.kfm", stem, s_landArmyLetter);
     return s_landArmyModel.m_chars;
 }
@@ -648,10 +652,40 @@ void SetUpLandBattle(int city)
         new SceneModel("land_battle_crew_6.kfm", 0, g_spActorRoot, 0, 0, 0, 0, MODEL_WHITE, 0, 0, 0, 0);
     g_landUnitModels[LUT_Gunmen][2] =
         new SceneModel("land_battle_crew_7.kfm", 0, g_spActorRoot, 0, 0, 0, 0, MODEL_WHITE, 0, 0, 0, 0);
+    // The defenders' models: the Spanish set, whatever the town's nation.
+    const char* soldierModel = "musk_s.kfm";
+    const char* cavalryModel = "cav_s.kfm";
+    const char* officerModel = "land_battle_cpt_grd_s.kfm";
+#ifdef PIRATES_MODERN
+    // Gameplay fix FIX_NationUniforms: the town's nation's set. The assets hold a complete one for England, France and
+    // the Netherlands that the original never loads; the native village and a town of any other owner keep the Spanish
+    // set. Nobody is placed with the artillery model, so it stays art_s.
+    if (IsFixEnabled(FIX_NationUniforms) && !g_landNativeVillage) {
+        switch (g_cityStats[city].nation) {
+        case NAT_English:
+            soldierModel = "musk_e.kfm";
+            cavalryModel = "cav_e.kfm";
+            officerModel = "land_battle_cpt_grd_e.kfm";
+            break;
+        case NAT_French:
+            soldierModel = "musk_f.kfm";
+            cavalryModel = "cav_f.kfm";
+            officerModel = "land_battle_cpt_grd_f.kfm";
+            break;
+        case NAT_Dutch:
+            soldierModel = "musk_d.kfm";
+            cavalryModel = "cav_d.kfm";
+            officerModel = "land_battle_cpt_grd_d.kfm";
+            break;
+        default:
+            break;
+        }
+    }
+#endif
     g_landUnitModels[LUT_Soldiers][0] =
-        new SceneModel(LAND_ARMY_MODEL("musk_s.kfm", "musk"), 0, g_spActorRoot, 0, 0, 0, 0, MODEL_WHITE, 0, 0, 0, 0);
+        new SceneModel(LAND_ARMY_MODEL(soldierModel, "musk"), 0, g_spActorRoot, 0, 0, 0, 0, MODEL_WHITE, 0, 0, 0, 0);
     g_landUnitModels[LUT_Cavalry][0] =
-        new SceneModel(LAND_ARMY_MODEL("cav_s.kfm", "cav"), 0, g_spActorRoot, 0, 0, 0, 0, MODEL_WHITE, 0, 0, 0, 0);
+        new SceneModel(LAND_ARMY_MODEL(cavalryModel, "cav"), 0, g_spActorRoot, 0, 0, 0, 0, MODEL_WHITE, 0, 0, 0, 0);
     g_landUnitModels[LUT_Artillery][0] =
         new SceneModel(LAND_ARMY_MODEL("art_s.kfm", "art"), 0, g_spActorRoot, 0, 0, 0, 0, MODEL_WHITE, 0, 0, 0, 0);
     g_landUnitModels[LUT_NativeArchers][0] =
@@ -659,7 +693,7 @@ void SetUpLandBattle(int city)
     g_landUnitModels[LUT_NativeScouts][0] =
         new SceneModel("indian_scout.kfm", 0, g_spActorRoot, 0, 0, 0, 0, MODEL_WHITE, 0, 0, 0, 0);
     g_landUnitModels[LUT_Officers][0] =
-        new SceneModel(LAND_ARMY_MODEL("land_battle_cpt_grd_s.kfm", "land_battle_cpt_grd"), 0, g_spActorRoot, 0, 0, 0, 0, MODEL_WHITE, 0, 0, 0, 0);
+        new SceneModel(LAND_ARMY_MODEL(officerModel, "land_battle_cpt_grd"), 0, g_spActorRoot, 0, 0, 0, 0, MODEL_WHITE, 0, 0, 0, 0);
     // The captain: one model and four copies, each in its own clothes.
     g_landUnitModels[LUT_Captain][0] =
         LoadCharacterModel(g_spActorRoot, "land_battle_pc.kfm", 0, 0, 0, 0, MODEL_WHITE, 0, 0, 0, 0, 0);

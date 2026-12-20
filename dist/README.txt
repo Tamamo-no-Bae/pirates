@@ -81,6 +81,10 @@ Settings and saves
   8x / 16x and applies at once; or TextureFiltering in the [Modern] group of Config.ini: 0 bilinear, 1 trilinear
   (the original's look), 2, 4, 8 or 16 anisotropic. The menus and text are drawn the same in every setting.
 - The game runs at any frame rate; the original ran at about 32 frames a second. Options, Video Settings,
+  "Antialiasing" (MSAA 4x by default) smooths jagged edges: Off, MSAA 2x / 4x / 8x, applied at once, or
+  Supersampling 2x / 4x / 8x (Windows 64-bit and Linux; on macOS 2x / 4x, as Apple graphics cards stop at 4x), which
+  looks better and costs much more and applies at the next start (on macOS, switching between 2x and 4x is at once,
+  only on or off waits); or Antialiasing = 0, 2, 4 or 8 and Supersampling = 0 or 1 in the [Modern] group of Config.ini. The list shows the counts the graphics card has.
   "Vertical Sync" (on by default, in full screen and in a window; or VSync = 0 in the [Modern] group of
   Config.ini) and "Frame Rate Limit" (Unlimited, 30, 60, 90, 120, 144, 165 or 240; or FrameRateLimit = N in the
   [Modern] group, 0 for unlimited, 10 to 1000). Ships, fighters and the clock move at the original's speed at any
@@ -89,10 +93,113 @@ Settings and saves
   35 to 70). The number is the sailing camera's horizontal field of view in degrees, measured on a 4:3 screen; 41 is
   the original's. Sea battles, land battles and sneaking into towns widen in the same proportion; the spyglass, the
   duel and the dance keep the original's.
+- Sea life: gulls follow your ship near land (they use the game's parrot model) and dolphins swim alongside it out at
+  sea. One of the Gameplay Fixes ("Gulls and dolphins at sea", or SeaLife in the [Fixes] group of Config.ini); off,
+  neither appears, those out leave, and the dolphins that swim about the map are drawn at the original's size. At
+  the original's size they are too small to notice in the sailing view, so gulls are drawn three times as big and
+  all dolphins about two thirds bigger. MaxGullz and MaxDolphinz (3 each; 0 turns that kind off) are the most at
+  once; GullzFreq (300) and DolphinzFreq (600) say how rarely a new one comes (one chance in that many per original
+  tick, about 32 a second); GullzEndAt (2) and DolphinzStartAt (3) only limit, in map cells from land, where new
+  gulls and dolphins appear. Leaving is fixed: a gull turns home once your ship is more than 2 cells from land, and
+  a dolphin dives once it is under 3 cells. Add the keys to the [User Settings] group of Config.ini; the
+  game does not write them.
 - The lines other ships hail you with at sea can stay up longer: Options, "Ship Hails" (Normal is the original's
   time; or ShipHailTime = 100 to 400 in the [Modern] group of Config.ini, in percent of it).
+- Land battles: the defenders wear the town's nation's uniform (English, French, Dutch; Spanish and every other
+  town keep the Spanish one). It is one of the Gameplay Fixes ("Land battle: nation uniforms", or NationUniforms in
+  the [Fixes] group of Config.ini); off is the original's, the Spanish uniform at every town. Read when a battle
+  starts.
 - In a window (Display Mode "Window", or WindowMode = 0), drag the window's edges or maximise it: the game takes
   the new size as its resolution once you let go (the picture is frozen while you drag) and remembers it.
+
+Keyboard controls
+-----------------
+Numpad columns are the original's keys, WASD columns the WASD scheme's. Letters are the plain keys. The arrow keys,
+Home, End, Page Up and Page Down act as the number pad's 8 2 4 6 and 7 1 9 3 (the game keeps Num Lock off), and the
+number pad and the arrows keep working with WASD on. To change a key, see "The WASD controls" under Settings and
+saves above.
+
+Menus: Up / Down (or the number pad's 8 / 2) move, Enter chooses, Esc backs out, the same in both schemes (the WASD
+scheme binds nothing in menus, so names type normally). In a scene, Esc opens the pause menu's Options page (the
+dance pauses instead). The pause menu's pages: F1 Status, F2 Fleet, F3 Player, F4 Log, F5 Treasure Maps, F6 Map,
+F7 Top Ten, F8 Pedia, F9 Options, F10 Load / Save; F11 / F12 (or End / Page Down) go to the previous / next page.
+
+Sailing
+                         Numpad                  WASD
+  Full sails / battle    8 / 2                   W / S
+  Rudder (hold)          4 / 6                   A / D
+  Attack ship in range   A or 5                  F
+  Spyglass               S (or right click)      X (or right click)
+  Return (ashore)        R or 5                  R
+  Close view             V or 9                  V
+  Pause                  P or 7                  P
+  Fleet / Map page       1 / 3                   F2 / F6
+  Also in both: Tab next flagship, Space fires on a town in range (ashore it stops the party), T treasure maps,
+  H shows or hides the key pad, + / - zoom.
+  Save and load:         Shift+S quick save      Shift+K quick save
+                         Shift+L quick load      Shift+L quick load
+                         Shift+A arrival load    Shift+R arrival load
+  The Load / Save page is F10 (Files tab of the pause menu).
+
+Pause pages and the map
+                         Numpad                  WASD
+  Scroll the map         arrows                  W A S D
+  Zoom in / out          9 / 7 (or + / -)        E / Q (or + / -)
+  Page back / forward    End / Page Down (or F11 / F12), in both
+
+Sea battle
+                         Numpad                  WASD
+  Full sails / battle    8 / 2 (or /)            W / S (or /)
+  Helm (hold)            4 / 6                   A / D
+  Fire                   Space or 5              Space
+  Chain shot             C or 7                  C
+  Grape shot             G or 1                  G
+  Round shot             R or 3                  R
+  Next / previous shot   Q / Shift+Q or Enter    Q / Shift+Q or Enter
+  Chase view             V or 9                  V
+  Pause, zoom            P, + / -                P, + / -
+
+Land battle
+                         Numpad                  WASD
+  Move the unit          8 2 4 6, 7 9 1 3        W S A D, Q E Z C
+  Turn in place          Ctrl + a move key       Ctrl + the same letter
+  Advance a step         A                       R
+  Fire at the target     F or 5                  F
+  Next target            Tab or Shift+6          Tab or Shift+D
+  Hold                   Space or Shift+8        Space or Shift+W
+  Centre camera          C or Shift+5            X or Shift+X
+  Next unit              N or Shift+7            N or Shift+Q
+  Grid                   G or Shift+4            G or Shift+A
+  Zoom view              V or Shift+9            V or Shift+E
+  Retreat                Shift+Q or Shift+3      Shift+C
+  Pause                  P                       P
+
+Duel (sword fighting)
+                         Numpad                  WASD
+  Thrust / chop / slash  4 / 7 / 1               A / Q / Z
+  Jump / duck            8 / 2                   W / S
+  Parry                  5                       Space
+  Taunt                  6                       D
+  Pause                  P                       P
+
+Dancing
+                         Numpad                  WASD
+  Forward / back         8 / 2                   W / S
+  Left / right           4 / 6                   A / D
+  Circle left            3 or 7                  C or Q
+  Circle right           1 or 9                  Z or E
+
+Sneaking into town
+                         Numpad                  WASD
+  Walk forward / back    8 / 2 (hold)            W / S (hold)
+  Turn left / right      4 / 6 (hold)            A / D (hold)
+  Run                    hold Shift              hold Shift
+  Pause                  P                       P
+
+Walking in town is done with the mouse and the menus.
+
+macOS: Cmd counts as Ctrl and Cmd+Q quits. Cmd+W is the game's Ctrl+W (for example the WASD land battle's turn
+forward), not Close; Cmd+H and Cmd+M hide and minimise as on any Mac.
 
 If the game crashes
 -------------------

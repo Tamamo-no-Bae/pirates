@@ -1,5 +1,87 @@
 Sid Meier's Pirates! rebuild: everything that differs from the original game (newest first).
 
+== 2026-12-17 ==
+
+Features
+- macOS: added supersampling 2x and 4x to the Antialiasing list, sharper and smoother than MSAA but heavy on the graphics card. 2x and 4x switch at once, turning it on or off applies at the next start. Also `Supersampling = 1` in `Config.ini`'s `[Modern]` group. (game, feature)
+- The Texture Filtering option now also sharpens the ripples on the sea at mid and far distance. (game, feature)
+
+Fixes (always on)
+- macOS: fixed `Antialiasing = 8` in `Config.ini` (say, copied from a Windows PC) leaving the game unsmoothed while the list said 8x. It now takes the highest the Mac has, 4x. (game)
+
+== 1.3.1 (2026-12-17) ==
+
+Fixes (always on)
+- Controller: fixed the spyglass not moving. The right stick moves it, at sea and on land. (game)
+- The cheat console takes names with spaces, so `garrison Santa Catalina 80` works. (game)
+
+Gameplay fixes (on by default; each has a Config.ini key to turn it off)
+- You can land on Barbados and march on the town. Vanilla put your landing party in the sea every time. (game, gameplay fix: `BarbadosLanding`)
+- Santa Catalina, St. Eustatius and Cartagena now ask whether to sail into port or land a party, so you can march on them too. Vanilla always sailed you into port. (game, gameplay fix: `SmallIslandLanding`)
+
+== 1.3 (2026-12-17) ==
+
+Features
+- Added antialiasing: MSAA 2x, 4x or 8x, on at 4x by default. Options, Video Settings, "Antialiasing", or `Antialiasing = 0/2/4/8` in `Config.ini`'s `[Modern]` group. (game, feature)
+- Windows 64-bit and Linux: added supersampling 2x, 4x and 8x in the same list, sharper and smoother still but heavy on the graphics card. Applies at the next start, or `Supersampling = 1` in `Config.ini`'s `[Modern]` group. (game, feature)
+
+Fixes (always on)
+- Fixed the whole ballroom glitching on the beat every few seconds while dancing. (game)
+- Fixed the dancers flashing into the wrong pose for a frame now and then. (game)
+- Fixed the camera jerking along in tavern duels when someone gets hit. (game)
+- Fixed the game hanging when you alt-tab just as a tavern duel starts. (game)
+
+== 2026-12-16 ==
+
+Fixes (always on)
+- Fixed a crash when a mod brings models in the old NetImmerse format (NIF 4.0 and earlier). (game)
+- Fixed a crash when a model file is damaged. It now just fails to load. (game)
+
+== 2026-12-14 ==
+
+Gameplay fixes (on by default; each has a Config.ini key to turn it off)
+- Gulls (the game's parrot model) now follow your ship near land and dolphins swim alongside it out at sea, up to three of each, now and then; vanilla had both switched off, though the game has their code and models. They are drawn bigger, the gulls three times the original's size and every dolphin, the map's included, about two thirds, because at the original's size you could hardly see them. Options, Gameplay Fixes, "Gulls and dolphins at sea" turns it all off. (game, gameplay fix: `SeaLife`)
+
+Fixes (always on)
+- Fixed the corner pieces of forts in the sailing view all facing the same way. (game)
+- Linux: fixed cannon smoke, fire and splinters flying out in a huge ball around the ship. (linux)
+
+== 2026-12-13 ==
+
+Features
+- macOS: added optional 3D Headphone Audio (Options, Audio Settings, applies at the next start; or `HeadphoneAudio = 1` in `Config.ini`'s `[Modern]` group). The game's 3D sounds are rendered with Apple Spatial Audio on headphones, so you can hear front from back and above from below, and AirPods head tracking works. Sounds the game places at a real height (cannonballs, hits) use it, and gulls, birds, the wake and splashes get a height from a table. Off by default. (game, feature)
+- Linux: added optional 3D Headphone Audio (Options, Audio Settings, applies at the next start; or `HeadphoneAudio = 1` in `Config.ini`'s `[Modern]` group): the game's 3D sounds are rendered for headphones with a built-in HRTF, so you can hear front from back and above from below. Off by default. (game, feature)
+- macOS: 3D Headphone Audio has a second choice, HRTF (`HeadphoneAudio = 2`), the same built-in rendering as on Linux, next to Apple Spatial. (game, feature)
+- macOS: 3D Headphone Audio now adds room reverb in taverns, the mansion, courtyards, towns and the governor's ball (open sea and battles stay dry). (game, feature)
+- macOS: 3D Headphone Audio: wind, surf and tavern ambience now surrounds you and stays put when you turn your head. (game, feature)
+- macOS: 3D Headphone Audio uses your personalized spatial audio ear profile when you have one set up. (game, feature)
+- macOS: added antialiasing, 4x MSAA by default, so the edges of ships, rigging and foliage come out smooth. (game, feature)
+- Added every key to `README.txt`, the number pad and WASD schemes side by side, scene by scene. (game, feature)
+- Water Detail now starts at its highest setting. (game, feature)
+- The first-run speed test no longer marks your machine as slow and turns the water and object detail down. (game, feature)
+- The spyglass lens (the flag or ship beside a message box) is drawn at four times the resolution, so it stays sharp on big screens. (game, feature)
+- Added the README.txt (settings, controls, saves) to the macOS download, next to the app. (game, feature)
+
+Fixes (always on)
+- Fixed options never being saved when `Config.ini` has no `[User Settings]` section, as after a first run on macOS that picked the game folder in the dialog. Such a file is repaired at the next save. (game)
+- Fixed the butler's grunts in the governor's mansion (when the governor turns down your rescue), which never played. (game)
+- Fixed the captain's grunt when knocked up the tavern stairs in a duel, which never played. (game)
+- Fixed one rival captain's victory taunt after a lost duel, which never played. (game)
+- Fixed English governors skipping the scene that hints at their daughter's suitor. (game)
+- Fixed one of the governors' daughters never looking disappointed when you miss a step in a waltz-time dance. The governor and butler now frown too. (game)
+
+Gameplay fixes (on by default; each has a Config.ini key to turn it off)
+- Land battles: a town's defenders, cavalry and officers now wear their own nation's uniform (English red, French blue, Dutch orange). Vanilla dressed every garrison in Spanish black. (game, gameplay fix: `NationUniforms`)
+
+== 2026-12-12 ==
+
+Features
+- macOS: the game runs natively on Apple Silicon Macs, drawn with Metal. Needs your own copy of Pirates!. (game, feature)
+
+Fixes (always on)
+- Fixed the abbot at a Jesuit mission sometimes ending your visit without saying a word. He now tells you nothing much has happened. (game)
+- Fixed a crash, and a hang, at the start of a month when an Indian or Jesuit owner holds a major town (only possible with mods or edited saves). (game)
+
 == 1.2.4 (2026-12-10) ==
 
 Fixes (always on)

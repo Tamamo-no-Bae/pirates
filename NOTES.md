@@ -3485,6 +3485,8 @@ None of the four items was a render fault; no game, engine or port.patch change 
   under precise, along 0 / finite under fast) and the same values as before on the following points.
 - Wider: every `(int)` of a float in the game code is x64's 32-bit conversion, not __ftol2's; they differ for NaN and
   |x| >= 2^31 (the original wraps modulo 2^32 up to 2^63). Not audited.
+- Audited since (2026-12-14): the degrees-to-binary-angle conversions (`X87Ftol` / `DegreesToHeading`; ranges per site in
+  the commit that added them). Still not audited: every other float-to-int conversion.
 
 ## 2026-11-13: user decisions on fixes (after the bug-fix audit; docs/features/DECISIONS.md has his words)
 
@@ -4138,8 +4140,8 @@ The user: ship "clean" keypad faces and draw the bound keys where the digits wer
 - **What is upgraded** (one run's sampler log, temporary engine diagnostic since removed): terrain (grassbeach, forest,
   rock, rockforest, beachrocky: stages 0-3 of the terrain shaders), the sea (ocean1/2/3, ocean deep, tm_water,
   caustics, water_spaarkle, foam, reef), ships (hull, sails, emblems, masts, shrouds), towns (town base, nav_*),
-  canopy, palms, flags, sky dome, clouds, storm. Not: ship player-colour / damage / upgrade maps, the town card's
-  painted backdrop, sparkle / splash particles (no mipmaps); no render target or cube map reached ApplyTexture in the
+  canopy, palms, flags, sky dome, clouds, storm. Not: the town card's painted backdrop, sparkle / splash
+  particles (no mipmaps); no render target or cube map reached ApplyTexture in the
   world scope.
 - **Headless A/B on one frozen frame** (build/run64_aniso: cdb flips g_textureFiltering 16 <-> 1 after each shot; a
   z* shot sets g_inputLogTimeScale 0 and GF_Paused; a16 == c16 to the pixel where nothing animates on unscaled
@@ -4895,3 +4897,220 @@ except the sneak's, which stands at the "You leave town" box at that point of th
 earlier in the scene differs (the guards and townspeople in motion). Not checked by eye: the dolphins (the smoke does
 not sail), and that the poses now change on every frame above 1000 frames a second (that is what the types give; no
 per-frame capture was made).
+
+
+## 2026-12-12: PR #6 merged (macOS on Metal), issue #7's vanilla bugs
+
+**PR #6** (scottso, macOS renders through `macos/d3d9metal`, DXVK / MoltenVK / the Vulkan loader leave the Mac build).
+Reviewed here: the shared changes only (`src/`, `linux/`, `build.py`, the docs); the renderer itself is the Mac
+maintainer's and was not reviewed. Every `src/` change is under `PIRATES_MACOS`; the Linux changes are the winshim's
+`RealNanosecondsNow` for waits and timers (same clock as before off a seeded run) and an `__APPLE__`-only weak clock
+hook in `linux/bink`. Checked on Windows after the merge: `build.py --dev -p x64` links, and a 90 s headless run under
+cdb (`run64.ps1 -GameArgs /script=newgame.txt`) had no fault. Not checked: anything on macOS or Linux. Decided with the
+user: the CLAUDE.md rule now says shared code checks caps and falls back, and the Mac catches up (d3d9metal has no
+multisampling, which the AA work, pirates64 #3, will meet first); the `/seed=` harness stays Mac-only in `src/`.
+
+**Issue #7** (Tamamo-no-Bae, found porting the Director's Cut mod), checked against our source:
+
+1. `SpawnDeliveryMissionsNearPlayer` (game/MonthlyUpdate): `citiesPerNation[NAT_Pirate + 1]` indexed by
+   `g_cityStats[i].nation`, so an Indian (5) or Jesuit (6) major town wrote past it (in the original exe, onto the
+   return address: their report of a crash about 20 s after loading). The later read `citiesPerNation[city.nation]`
+   also read [-1] for a `NAT_None` town, and that town's nation then went to `PickNationAtWarWith`. Vanilla gives
+   those owners no major town. Class 1, `PIRATES_BUGFIX`: sized `NATION_SLOTS`, the read guarded after the `rand1`
+   (the draws unchanged). Whether a major town can be `NAT_None` at that point was not checked.
+2. `PickNationAtWarWith` (quest/DeliveryMissions) draws until it finds a nation at war with the owner: an owner at
+   war with none of 0..4 hangs. Class 1: checked before drawing, `NAT_Pirate` when there is none, so the draws are the
+   original's whenever an enemy exists. `NAT_Pirate` means "no attack" in MonthlyUpdate (it acts on nations below
+   4) and a pirate escort in the two TownLeaders calls; our choice, the original has no answer.
+3. `SpeakToAbbot` (town/TownLeaders): two paths showed no box after the visit's cooldown was set: the abbot's
+   errand not finished (`escortOrAttackMission != 0`) and the refugees' offer with no colony in reach. Class 2,
+   `PIRATES_BUGFIX`: the abbot's existing "Back so soon?" line (user: no new lines). Possibly worse than reported,
+   not confirmed: `Missions.cpp`'s mission end sets the field to -1 for any city but the mission's own, which would
+   leave that abbot silent for good.
+4. The career screen's Letter of Marque row shows no bounty when that nation is hostile (`CareerScreen.cpp`, the
+   map icon is where the bounty text goes). Confirmed; left as it is (user: no change).
+   Item 2 of the issue (the artifact's town type) is `FIX_ArtifactVillages` already.
+
+**Corrections and a dropped experiment (2026-12-12, measured on the Metal build)**:
+
+- The 2026-11-13 "no mipmaps" for the ship player-colour / damage / upgrade maps is wrong. ship_playercolor_* and
+  ship_hull_damage000 are 4 x 4 flat colours; ship_hull_damage020 (256 x 64), ship_sail_damage020 and
+  ship_sail_scorch020 (256 x 256) have full 9-level chains, as do the main ship textures and the emblems. The
+  textures without mipmaps are the particle sprites (explosion / splinter / smoke, 32 to 128 px), the 64 x 64
+  hullDamage_level* / sailDamage_level* UI icons, 02_sparkle* and ship_shadow.dds.
+- `ShadowProjector` is never constructed in the shipped game: it exists only through the clone of a model that
+  already has one (src/render/SceneModel.cpp, ~952). `BlurRenderedTexture` is used only by the AdvancedLighting glow.
+- Anisotropic filtering on the ocean D3DX effect's samplers (`NiD3DXEffectStateManager::SetSamplerState`) makes a dark
+  speckle at low camera angles on Metal. The cause is the `WavesDUDV` bump sampler (sampler 0); leaving it out gives
+  no visible gain from the rest, so the experiment was dropped.
+  Corrected 2026-12-17: the "no visible gain" held for the reflection target only; on the colour map (samplers 2 and 3) it does gain (see the 2026-12-17 entry below).
+
+## 2026-12-13: Profiler constructor read an unset m_enabled
+
+`Profiler::Profiler` calls `SetEnabled(false)`, which tests `m_enabled != enabled` before the constructor has stored
+anything (the original does the same, 11ffd0). With heap garbage the result is the same either way: nonzero stores
+false, zero is equal and stays false; nothing else happens in `SetEnabled`. It is undefined to the compiler, though:
+an LTO experiment (macOS, ThinLTO) inlined the constructor into `Profiler::Get`, treated the read as undefined and
+removed the `new Profiler` branch, so `Get` returned NULL and `Profiler::Begin` crashed on the first battle frame
+(from `FShadowManager::Render`). It works today only because the constructor is in another translation unit. Class 1,
+`PIRATES_BUGFIX`: `m_enabled = false` before the call. The matching build and the gate see the original's code.
+
+## 2026-12-14: PR #14's settings changes on every platform
+
+User: "ye all platforms" / "max water detail is a good change" / "I like the benchmark change its smart". The water
+default 3, no benchmark timing verdict, a saved `IsSlowMachine` 1 dropped and the 1024 spyglass lens are `PIRATES_MODERN`
+(DXVK compiles its pipelines on first use like Metal, so the cold-cache argument holds on Windows too); the
+`WriteConfigFile` group fix is `PIRATES_BUGFIX` (an original bug: a Config.ini without `[User Settings]` saves
+nothing). The shim's folder-picker change stays macOS-only, where the picker is.
+
+## 2026-12-14: sea life on by default (modern build)
+
+Gulls and dolphins (SeaLife.cpp) are not new content: the original has the code (checks/claims/SeaLife.tsv) and the
+models (parrot.kfm in Pak5, dolphin.kfm in Pak4, fx_dolphin_splash.nif in Pak6) and ships them off, the ini limits
+defaulting to 0. They are on in the modern build: `MaxGullz` 3, `GullzFreq` 300, `GullzEndAt` 2, `MaxDolphinz` 3,
+`DolphinzFreq` 600, `DolphinzStartAt` 3 (the original's are 0, so neither ever appears), and a switch `FIX_SeaLife`
+(`[Fixes] SeaLife`, Options, Gameplay Fixes, "Gulls and dolphins at sea"), on by default; off, nothing spawns,
+dolphins dive and gulls fly home at once. It is class 3 because the spawn odds and the creatures' updates draw from
+`rand()`. The keys are not written by the game, so a Config.ini holds them only when hand-edited; `IniFile::GetInt`
+leaves the global as it is when a key is missing, so the default stands and a hand-set value (0 included) wins.
+Headless sailing near St. Eustatius, 400 s of game time: a dolphin out at sea 44% of the time (at most 3), a gull
+near land 33% (at most 2); the models load in under 1 ms. Sizes (the user picked them from screenshots at the default
+camera, 1280 x 720): a gull is drawn at 450% (it is a speck at 150%: 4 px wide, against 8 at 300% and 12 at 450%,
+where it reads as a parrot and covers neither mast nor sails), and every dolphin at 250% (`DOLPHIN_MODERN_SIZE`,
+Dolphins.h): the escorts (SeaLife.cpp, fixed) and the map's (Dolphins.cpp, with the fix on; with it off they are
+drawn at the original's 150 with the splash at 250). A dolphin is about 9 to 14 px long at 150% and 18 to 29 at 300%,
+by distance, and 23 to 24 px at 250%. The map's splash scales with the body (250 x 250 / 150 = 417); the escorts'
+splash follows their size. 150 and 225 were judged too small and 600 too big (the map pair overlaps, an escort
+touches the rigging). `PIRATES_BUGFIX`, `SeaDolphin::Start`: m_position was uninitialised until the creature's first
+Update, and the dolphins listed before it read it in the same frame (the separation force), and the creature's own
+first Update (SDS_Surface steers from it) reads it too; it is set to where Update puts it. With the fix on, the spawn
+rolls and the creatures' updates draw from the `rand()` the rest of sailing uses, so seeded runs at sea differ from
+older baselines unless `[Fixes] SeaLife = 0`. Left alone: two creatures of one kind at exactly one spot would make a
+NaN separation force (`Unitize` returns 0, 100 / 0 times a zero vector); it did not happen with `GullzFreq = 0` and
+`DolphinzFreq = 0` (6 creatures, 70 s, no NaN: a gull moves between frames' spawns, and the dolphins' offsets are
+random), so no guard; the gull's start (`xPosLo * 1000.0f`) and its home (`MED_PER_LO`) are the same 1000; the model
+pointer is deleted with the last creature and not cleared, but the constructor sets it when the count is 0;
+ReleaseSeaLife runs only at exit, so leaving and re-entering sailing keeps the creatures (they resume, a dolphin past
+its lifetime dives).
+
+## 2026-12-16: a mod's old NIF crashed the modern build (pre-4.1 pointer flags read as 8 bytes)
+
+Report: the Linux build segfaults loading a mod that ships its own FPK; `NiStream::LoadObject` -> `ReadEntry` ->
+`FileStream::Read` -> memcpy. LoadObject (a type name before every block) runs only for NIF versions below 5.0.0.1.
+- **NIFs before 4.1.0.0 store the writer's 32-bit pointer where later ones store a NiBool** (particle sizes: before
+  4.1.0.7), and 1.2.2 reads it into a pointer member: 8 bytes on x64, 4 in the file. The stream is then out of step, and
+  LoadRTTIString reads a garbage length into a fixed stack buffer with only an assert for a check. Every x64
+  build had it, not only Linux; x86 and the original do not.
+- Fixed in port.patch: `NiStreamLoadPointerFlag` (NiStream.inl) at the 11 sites (NiAVObject, NiDynamicEffect,
+  NiGeometryData, NiParticlesData, NiScreenPolygon, NiTexturingProperty). `NiBinaryStreamLoad` now has a static_assert
+  against pointer types, so there are no others in the ten libraries.
+- The shipped assets never reach it: their oldest NIF is 4.2.1.0. Test: the 1.1.2 SDK's floor.nif (3.3.0.13), and the
+  same file stamped 4.0.0.2, failed at block 2 before and parse to the end now; all 11,039 shipped files still load.
+- Not verified with the mod itself (we do not have the file). LoadRTTIString now checks the length (port.patch): a
+  damaged NIF fails to load ("cannot find create function") instead of overrunning the stack buffer.
+
+## 2026-12-17: the dance's glitch on the beat (Miles 9.3's stream position), the tavern duel's camera, the snap's hang
+
+- **Dance, the scene jumping on the beat (user, 1.2.4): reproduced and fixed.** Miles 9.3's `AIL_stream_position` is
+  `buf[tail].pos + bufstart[tail]` over a ring of 8 chunks (`mssstrm.cpp`). `start_IOs_if_we_can` refills a chunk as
+  soon as its pos == len, and `doread` sets its `bufstart` to the new data's place, one ring on; the mixer moves `tail`
+  off it only at the next mix. A read in between is one ring ahead: 8 x 12288 bytes at 88200 a second = 1.115 s
+  (measured: 1.110 to 1.122), for one read of the audio thread (~30 ms), when a chunk ends where a mix does. 6.6 has two
+  buffers, holds its streaming off for the read (`noback`), keeps the start of what was handed to the mixer
+  (`loadedbufstart`) and goes to the other buffer when one is used up. The dance ran 2-3 beats ahead, then held every
+  dancer at the step's start until the music caught up. Read from the source and matched by the numbers, not traced in
+  a debugger. Fix (PIRATES_MODERN): `CheckReportedPosition` (audio/Sound.cpp) does
+  not believe a streamed position over 200 ms ahead of the clock until the reads have said so for 250 ms.
+- **A second one, one frame long**: GetReportedPositionNowMs's estimate between reads steps back a few ms at the next
+  read; over a beat just started that made `musicMs < beatMs`, time 0 for every dancer for a frame. Dance now holds
+  the position instead of following a step back of under 100 ms.
+- Measured headless (/mode=dance, `dance auto`, 1280x720, uncapped, every frame's back buffer recorded at 160x90;
+  build/hang_20261217/probe_patch.py, dance_run.ps1, spikes.py, probe_scan.py): before, 50 jumps over 500 ms in 71 s
+  and 7 one-frame zero poses; after both, 0 and 0 in 84 s (a different track). Other readers of a stream's position
+  (MusicPlayer's keepPosition, AudioDriver::GetPosition) can still get the wrong read.
+- **Tavern duel camera**: posed at `cameraTime * 20` with a whole cameraTime, so in 20 ms steps of its path; now with
+  EaseDuelCameraTime's fraction. Not measured.
+- **Hang (dump: build/hang_20261217)**: ShowSnapPicture waits on the game clock; losing the focus sets GF_Paused, which
+  stops it, and the loop read no messages. Now it calls GetRawInput and leaves when quitting (PIRATES_BUGFIX; the
+  original has the same loop). Not reproduced in a run.
+- **Miles fixed too (user, same day; the guard in Sound.cpp stays)**: `loadedbufstart` is back in our x64 build of 9.3
+  (`D:\vault\milesss-v9.3b`, mssstrm.cpp and mss.h; at the end of the struct), set when a chunk is handed to the sample,
+  and read by the position and by the seek's search. Same track through both DLLs for 70 s, read every ms
+  (build/hang_20261217/miles_pos.py): 14 jumps before, 0 after. The Win32 build's DLL is RAD's and still has it.
+
+## 2026-12-17: antialiasing (pirates64 #3)
+
+- **MSAA**: the engine's own `FBMODE_MULTISAMPLES_n` at creation and a new `NiDX9Renderer::SetMultisampling` (port.patch)
+  for the options row. Only the back buffer and its depth; render targets stay single-sample. A multisampled back buffer
+  is not lockable, so `TakeScreenShot` (the screenshot key, "SHOT") and the headless shots resolve it first.
+- **Supersampling**: DXVK's `d3d9.forceSampleRateShading` through DXVK_CONFIG, set before Direct3D is made, so from the
+  next start; `d3d9.samplerLodBias` -0.5 / -1 / -1.5 with it, since derivatives stay per pixel. Chosen over a bigger
+  render target: staggered samples, the HUD needs nothing. Not on Win32. The Mac has no DXVK: it has its own, next.
+- **Mac supersampling (Mac port)**: libd3d9metal's `PIRATES_D3D9METAL_SSAA=1` (per-sample fragment shading in the
+  multisampled pass, LOD bias -0.5 / -1 / -1.5 at 2x / 4x / 8x, alpha to coverage off). `ApplySupersampling` sets it
+  before the renderer is made unless the player already set it. The row offers Supersampling 2x and 4x (the GPU has no 8x,
+  `IsAntialiasingSupported`; `CreateRenderer` lowers a Config.ini's 8 to what the device has, on the Mac only). 2x to 4x applies live (the
+  selector is worked out on each Reset), only supersampling on or off needs a start. Costs about 1.9 ms a frame at 1440p, 4x, on an M4 Max (MSAA 4x 1.1 ms).
+- **Tried and dropped**: alpha to coverage (ATOC) for alpha-tested unblended draws: no difference seen on foliage or
+  rigging.
+- The Mac's `PIRATES_D3D9METAL_MSAA=4` at start-up is gone (linux/winshim/main.cpp), so the setting rules there too.
+- Looked at on Windows at 1280x720: ship battle (4x, 8x, supersampling 4x), land battle, ship duel, dance, intro movies,
+  the options row switching live, the screenshot key. Not checked: 2x, full screen, resolution change, frame rate, Linux,
+  macOS.
+
+## 2026-12-17: landing near towns, Barbados (FIX_BarbadosLanding)
+
+- `CheckIfOffTheMap` (60f50), original's bug: on land the eastern limit is x 437300 (0x6ac34, the sea's south-eastern
+  notch), at sea 451200. Barbados is at x 442000, so a party landed there was clamped into the water west of the island,
+  with "You have strayed too far", again and again. The fix uses the sea's edge on land too, the notch kept. Run
+  headless: landed on the east point, walked to the town, got the approach menu.
+- A shore within 2000 med (two map cells) of a visible town always enters its port (`MoveShip`, GetClosestCityMed 2000),
+  so there is no landing party there. Measured over the loaded terrain (shore samples every 100 med, only those over 2000
+  from any town): **none at St. Eustatius and Cartagena, one sample of 72 at Santa Catalina** (town-relative
+  -1700, -600), 11 of 65 at Nevis, 18 at St. Martin, 22 at Tortuga, 28 at Montserrat, 35 at Curacao; Barbados 47 of
+  98, the east coast and the north tip (y grows north). By sea such a town gives the attack choice only when hostile:
+  nation favour + town favour < difficulty - 4, or the town's anger >= (town favour + rank - difficulty + 5) * 50.
+  Bombarding adds 5 anger a shot and takes a town favour one time in three; 18 shots did it at Santa Catalina at no
+  rank. Attack is greyed below 7 men for every 20 soldiers.
+- FIX_SmallIslandLanding: at those three (Santa Catalina, St. Eustatius, Cartagena) the shore asks "Sail into port / Form a
+  landing party / Sail away" (user: "just always ask"). The party lands ahead of the flagship, or, where the port is
+  reached over open water, on the first land towards the town. Within 1000 med of the town it walks straight in
+  (MapCells), which brings up the approach menu with the attack. Run headless: landing at all three, the walk back
+  aboard and an attack at Santa Catalina up to the troop placement.
+
+## 2026-12-17: anisotropic filtering on the ocean's colour map (engine change 18, effect path)
+
+Corrects the 2026-12-12 note ("no visible gain from the rest", engine_changes.md 18 and macos_port.md "Tried and dropped"):
+that was measured with the bump map included and the speckle in the way. With stage 0 (the wave bump map) left out and
+the reflection target left out, ANISOTROPIC on the water colour map (stages 2 and 3 of `OceanWaterEMBM_ps11.fx`, 256 x 256,
+9 levels) finishes the ripple detail on the mid and far sea. The user chose this variant ("xc") out of five (bump only, bump
++ colour, colour only, colour + reflection, all).
+- Rule (NiD3DWorldAnisotropy.h, called from `NiD3DXEffectShader` after BeginPass + CommitChanges with the samplers the effect
+  set MINFILTER LINEAR on, `NiD3DXEffectStateManager::m_uiLinearMinStages`): MIPFILTER not NONE, a bound 2D texture with
+  more than one level that is not a render target / depth stencil / dynamic, and the next stage has no BUMPENVMAT00..11 and
+  no BUMPENVMAP(LUMINANCE) COLOROP. The last test is what leaves the bump map out; it reads the effect's own stage states,
+  so it needs no file, stage number or texture name. The reflection target is a one-level render target. Limits: it assumes the bump source is the
+  stage right before (true of all three shipped effects), and it reads the cache, which can hold the ocean's BUMPENVMAT after a sea draw, so the dance
+  effect's stage 0 may be left out depending on history (only ever excludes more; the dance scene was byte-identical before/after).
+- Check (Mac, `PIRATES_AFX_LOG`-style temporary log of the sampler state per draw, not kept): ocean pixel shader d4ad6e24...:
+  stage 0 min 2 (LINEAR), stage 1 min 2, stages 2 and 3 min 3 (ANISOTROPIC) with MAXANISOTROPY 16; the same pixel shader never
+  has ANISOTROPIC on 0 or 1. The pass sets LINEAR again every time, so nothing leaks into the next draw.
+- Headless, seed 1, same scene before (origin/main) and after, TextureFiltering 16, MSAA 4x. Most runs repeat byte-identically, but shots with islands or other ships in view (seamap a0/a1, sea v0) vary by a few hundred pixels (up to 99 levels, at the shipwreck rocks) between runs of the same build, origin/main included: the few pixels over 24 levels below are that noise, not the filtering.
+  Sea at 1280x720 (four views, the low ship camera among them, "Change View"): 62 to 82 % of pixels change, almost all by 1 to 8
+  levels; pixels changing by more than 24 levels: 0.000 % (v1..v3), 0.010 % in the first view (islands in it); darker by more than 24: 0.004 %
+  at most. 2560x1440: 40 to 55 % change, more than 24 levels 0.000 %. Ship battle (seed 1) 720p / 1440p: 38 to 83 % change, more than 24 levels 0.000 %.
+  Detail (mean absolute Laplacian of the upper 330 px band of a sea view): 1.6 / 1.9 before, 3.3 / 4.0 after at 720p (x2.1); 1.8 / 2.0 -> 3.7 / 4.1
+  at 1440p (x2.05); the ship battle's band (ship and far sea) 4.3 / 4.5 -> 4.5 / 4.6 (x1.03) at 720p and x1.1 at 1440p. No dark speckle in any crop.
+  Eight shots 100 ms apart: mean frame-to-frame change of the lower sea 2.51 -> 3.13 (720p sea, x1.25, detail x2.1), 3.19 -> 3.38 (1440p, x1.06),
+  ship battle 2.69 -> 2.94 (x1.09) and 3.10 -> 3.31 (x1.07); with supersampling 1440p sea 3.28 -> 3.27 and ship 3.07 -> 3.12: the extra change per frame is
+  the finer ripples moving, less than the detail gained.
+  With TextureFiltering 1 (trilinear): byte-identical to before in every sea and ship shot (one first shot differs in 0.03 % of the pixels, a sea creature's frame).
+  Supersampling (PIRATES_D3D9METAL_SSAA=1, Antialiasing 4) at 1440p: more than 24 levels 0.000 %, 21 to 30 % of pixels change by a little.
+  HUD and text: the front-end menus (21 shots), the town and shipwright cards (4) and the pause menu's pages F1 to F8 are byte-identical before and after.
+  The sea behind the translucent sea HUD changes with the sea, as it should.
+- Cost (PIRATES_D3D9METAL_FRAMETIME, 1440p, M4 Max, the sea / ship windows): GPU median 1.22 -> 1.19 ms and p95 2.90 -> 2.64 (sea), 1.26 -> 1.29 and 1.71 -> 2.01 (ship);
+  with supersampling 2.63 -> 2.77 (sea) and 1.97 -> 2.03 (ship). Present-to-present 8.4 ms both: no measurable cost.
+- Test: linux/d3dx/test/d3dx_test.cpp `--device` runs NiD3DWorldAnisotropy.h on a DXVK device with the real ocean effect (the header is the one the engine
+  compiles). It covers the header rules only; the scope gating, `UpgradeEffectStages`' early return and mask merge, `SetWorldAnisotropy(0)`'s restore and the
+  state manager's call order are covered by the headless checks (TextureFiltering 1, HUD, menus byte-identical). port.py `diff` now writes files the patch adds (it skipped them) and orders the patch by path, so it is the same on every file system.
+- The sea scenes' scripts are for 1280x720: at 2560x1440 `quickstart` ran the governor's mansion before the sea (extra Enters, +20 s needed).

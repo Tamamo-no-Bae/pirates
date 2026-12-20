@@ -7,6 +7,9 @@
 #undef _LIB
 
 #include <math.h>
+#if defined(PIRATES_MACOS)
+#include <atomic>
+#endif
 #include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,6 +29,9 @@
 #include "core/Remarks.h"
 #include "game/GameGlobals.h"
 #include "platform/WinMain.h"
+#if defined(PIRATES_MACOS)
+#include "platform/SdlHost.h"
+#endif
 #include "render/EngineExtras.h"
 #include "render/FAnimation.h"
 #include "core/Profiler.h"
@@ -78,6 +84,108 @@ const eTextureFiltering g_textureFilteringChoices[TEXTURE_FILTERING_CHOICES] = {
     TEXFILTER_Anisotropic4, TEXFILTER_Anisotropic8, TEXFILTER_Anisotropic16,
 };
 eTextureFiltering g_textureFiltering = TEXFILTER_Anisotropic16;
+
+const AntialiasingChoice g_antialiasingChoices[ANTIALIASING_CHOICES] = {
+    {0, false, "Off"},
+    {2, false, "MSAA 2x"},
+    {4, false, "MSAA 4x"},
+    {8, false, "MSAA 8x"},
+#ifdef PIRATES_SUPERSAMPLING
+    {2, true, "Supersampling 2x"},
+    {4, true, "Supersampling 4x"},
+    {8, true, "Supersampling 8x"},
+#endif
+};
+int g_antialiasing = 4;
+bool g_bSupersampling = false;
+static int s_supersamplingStarted = 0;  // the samples supersampled since the start, whose texture detail DXVK keeps
+
+int ToAntialiasing(int value) {
+    return value == 0 || value == 2 || value == 8 ? value : 4;
+}
+
+const char* GetAntialiasingName() {
+    for (int i = 0; i < ANTIALIASING_CHOICES; i++) {
+        const AntialiasingChoice& choice = g_antialiasingChoices[i];
+        if (choice.samples == g_antialiasing && (choice.samples == 0 || choice.supersampling == g_bSupersampling)) {
+            return choice.name;
+        }
+    }
+    return g_antialiasingChoices[0].name;
+}
+
+bool IsAntialiasingSupported(int samples) {
+    LPDIRECT3DDEVICE9 device = GetD3DDevice();
+    IDirect3D9* d3d = NULL;
+    D3DDEVICE_CREATION_PARAMETERS created;
+    if (samples == 0) {
+        return true;
+    }
+    if (device == NULL || FAILED(device->GetCreationParameters(&created)) || FAILED(device->GetDirect3D(&d3d))) {
+        return false;
+    }
+    // The formats CreateRenderer asks for.
+    D3DMULTISAMPLE_TYPE type = (D3DMULTISAMPLE_TYPE)samples;
+    bool supported = SUCCEEDED(d3d->CheckDeviceMultiSampleType(created.AdapterOrdinal, created.DeviceType,
+                                                               D3DFMT_X8R8G8B8, TRUE, type, NULL))
+                     && SUCCEEDED(d3d->CheckDeviceMultiSampleType(created.AdapterOrdinal, created.DeviceType,
+                                                                  D3DFMT_D24S8, TRUE, type, NULL));
+    d3d->Release();
+    return supported;
+}
+
+bool SetAntialiasing(const AntialiasingChoice& choice) {
+    if (choice.samples != g_antialiasing && g_spRenderer != NULL) {
+        g_spRenderer->SetMultisampling(choice.samples);
+    }
+    g_antialiasing = choice.samples;
+    g_bSupersampling = choice.supersampling;
+#if defined(PIRATES_MACOS)
+    // libd3d9metal reads PIRATES_D3D9METAL_SSAA once (ApplySupersampling), but works out the per-sample variant and the
+    // texture bias for every pass: 2x to 4x and back is live, only supersampling on or off needs a start.
+    return (g_bSupersampling && g_antialiasing != 0) != (s_supersamplingStarted != 0);
+#else
+    return (g_bSupersampling ? g_antialiasing : 0) != s_supersamplingStarted;
+#endif
+}
+
+void ApplySupersampling() {
+#ifdef PIRATES_SUPERSAMPLING
+    s_supersamplingStarted = g_bSupersampling ? g_antialiasing : 0;
+    if (s_supersamplingStarted == 0) {
+        return;
+    }
+#if defined(PIRATES_MACOS)
+    // libd3d9metal reads PIRATES_D3D9METAL_SSAA once, when it first needs it (the device or a shader, after this), and
+    // sets the texture bias itself. A value the player has already set there rules over Config.ini.
+    if (getenv("PIRATES_D3D9METAL_SSAA") == NULL) {
+        setenv("PIRATES_D3D9METAL_SSAA", "1", 1);
+    }
+    return;
+#else
+    // The textures' detail goes by the pixel, not the sample: the bias asks for what a screen of that many more pixels
+    // would (half a mipmap level for each doubling).
+    const char* bias = g_antialiasing == 8 ? "-1.5" : g_antialiasing == 4 ? "-1.0" : "-0.5";
+    char s_option[96];
+    sprintf(s_option, "d3d9.forceSampleRateShading = True;d3d9.samplerLodBias = %s", bias);
+    // Added to what the player has set there, if anything.
+    char config[1024];
+#if defined(PIRATES_LINUX)
+    const char* own = getenv("DXVK_CONFIG");
+    snprintf(config, sizeof(config), "%s%s%s", own != NULL ? own : "", own != NULL ? ";" : "", s_option);
+    setenv("DXVK_CONFIG", config, 1);
+#else
+    char own[900];
+    DWORD length = GetEnvironmentVariableA("DXVK_CONFIG", own, sizeof(own));
+    if (length == 0 || length >= sizeof(own)) {
+        own[0] = '\0';
+    }
+    _snprintf_s(config, _TRUNCATE, "%s%s%s", own, own[0] != '\0' ? ";" : "", s_option);
+    SetEnvironmentVariableA("DXVK_CONFIG", config);
+#endif
+#endif
+#endif
+}
 
 eTextureFiltering ToTextureFiltering(int value) {
     for (int i = 0; i < TEXTURE_FILTERING_CHOICES; i++) {
@@ -285,6 +393,33 @@ static unsigned int FindGameMonitorAdapter() {
 }
 #endif
 
+#if defined(PIRATES_MACOS) && defined(PIRATES_MODERN)
+// The Metal device has no 8x (Apple GPUs stop at 4x), and the engine makes the back buffer without multisampling when it
+// is asked for a count the device lacks. A Config.ini from another machine can say 8: the row would then show "8x" while
+// the game ran unsmoothed. So the highest supported count at or below the setting is taken before the device is made
+// (the same formats as IsAntialiasingSupported). Only on the Mac: on Windows and Linux the choice goes to Direct3D as it
+// is. Config.ini keeps its value only until the game next writes the file (any WriteConfigFile: closing the options or
+// pause menu, a window resize, the first-start benchmark), which writes the clamped value.
+static void ClampAntialiasingToDevice(unsigned int adapter) {
+    IDirect3D9* d3d = Direct3DCreate9(D3D_SDK_VERSION);
+    if (d3d == NULL) {
+        return;
+    }
+    while (g_antialiasing != 0) {
+        D3DMULTISAMPLE_TYPE type = (D3DMULTISAMPLE_TYPE)g_antialiasing;
+        if (SUCCEEDED(d3d->CheckDeviceMultiSampleType(adapter, D3DDEVTYPE_HAL, D3DFMT_X8R8G8B8, TRUE, type, NULL))
+            && SUCCEEDED(d3d->CheckDeviceMultiSampleType(adapter, D3DDEVTYPE_HAL, D3DFMT_D24S8, TRUE, type, NULL))) {
+            break;
+        }
+        g_antialiasing = g_antialiasing == 2 ? 0 : g_antialiasing / 2;
+    }
+    if (s_supersamplingStarted != 0) {
+        s_supersamplingStarted = g_antialiasing;   // ApplySupersampling ran with the setting as read
+    }
+    d3d->Release();
+}
+#endif
+
 int CreateRenderer(NiDX9Renderer* renderer, int fullscreen, HWND hWnd, int width, int height,
     bool lockableBackBuffer) {
     NiStaticDataManager::Init();
@@ -305,6 +440,9 @@ int CreateRenderer(NiDX9Renderer* renderer, int fullscreen, HWND hWnd, int width
             adapter = fullscreen - 1;
         }
 #endif
+#if defined(PIRATES_MACOS) && defined(PIRATES_MODERN)
+        ClampAntialiasingToDevice(adapter);
+#endif
         unsigned int flags = NiDX9Renderer::USE_STENCIL | NiDX9Renderer::USE_MULTITHREADED;
         if (fullscreen != 0) {
             flags = NiDX9Renderer::USE_FULLSCREEN | NiDX9Renderer::USE_STENCIL | NiDX9Renderer::USE_MULTITHREADED;
@@ -318,7 +456,13 @@ int CreateRenderer(NiDX9Renderer* renderer, int fullscreen, HWND hWnd, int width
             NiDX9Renderer::PRESENT_INTERVAL_ONE,
 #endif
             NiDX9Renderer::SWAPEFFECT_DISCARD,
+#ifdef PIRATES_MODERN
+            // A multisampled back buffer cannot be lockable; FBMODE_MULTISAMPLES_n is n.
+            g_antialiasing != 0 ? (NiDX9Renderer::FramebufferMode)g_antialiasing
+                                : (NiDX9Renderer::FramebufferMode)(lockableBackBuffer != 0), s_backBufferCount,
+#else
             (NiDX9Renderer::FramebufferMode)(lockableBackBuffer != 0), s_backBufferCount,
+#endif
             NiDX9Renderer::REFRESHRATE_DEFAULT);
     }
     if (g_spRenderer == NULL) {
@@ -472,6 +616,13 @@ NiNode* LoadNif(const char* path) {
 
 unsigned int QueueBackgroundLoad(SceneModelLoad* load) {
     g_pSceneModelLoads->AddTail(load);
+#if defined(PIRATES_MACOS)
+    if (SimClockEnabled()) {
+        // A /seed= run does not complete the load inside the call: the caller (SceneModel's constructor) has still to
+        // set the flags the load applies when it ends (SMF_NO_SORTER in HudDraw). The next poll takes all of them.
+        return g_pSceneModelLoads->GetSize() + (g_pCurrentBackgroundLoad != NULL);
+    }
+#endif
     return PollBackgroundLoads();
 }
 
@@ -496,6 +647,24 @@ void GameStream::BackgroundLoadOnExit() {
 }
 
 unsigned int PollBackgroundLoads() {
+#if defined(PIRATES_MACOS)
+    // A /seed= run loads every queued model here and now, so the frame a model appears on does not depend on how fast
+    // the loading thread was (it ran for however many frames the game's thread went on and slept for: each sleep a
+    // step of the simulated clock). The load still runs on a thread of its own, with that thread's random stream.
+    static std::atomic<bool> s_loading;  // the loading thread's own calls (LoadNif from a callback) must not wait for it
+    if (SimClockEnabled() && !s_loading) {
+        s_loading = true;
+        while (g_pSceneModelLoads->GetSize() > 0 || g_pCurrentBackgroundLoad != NULL) {
+            if (g_pCurrentBackgroundLoad == NULL) {
+                g_pCurrentBackgroundLoad = g_pSceneModelLoads->RemoveHead();
+                g_pBackgroundStream->BackgroundLoadBegin(g_pCurrentBackgroundLoad->m_spPath->m_pcName);
+            }
+            g_pBackgroundStream->BackgroundLoadFinish();
+        }
+        s_loading = false;
+        return 0;
+    }
+#endif
     if (g_pCurrentBackgroundLoad == NULL && g_pSceneModelLoads->GetSize() > 0 &&
         g_pBackgroundStream->BackgroundLoadPoll(NULL) == NiStream::IDLE) {
         g_pCurrentBackgroundLoad = g_pSceneModelLoads->RemoveHead();
@@ -555,6 +724,14 @@ NiDX9Renderer::DeviceDesc ChooseDeviceDesc() {
     typedef IDirect3D9* (WINAPI* Direct3DCreate9Function)(UINT sdkVersion);
     Direct3DCreate9Function create = (Direct3DCreate9Function)GetProcAddress(d3dLibrary, "Direct3DCreate9");
     IDirect3D9* d3d = create(D3D_SDK_VERSION);
+#endif
+#ifdef PIRATES_BUGFIX
+    if (d3d == NULL) {
+#ifndef PIRATES_MODERN
+        FreeLibrary(d3dLibrary);
+#endif
+        return NiDX9Renderer::DEVDESC_HAL_SWVERTEX;
+    }
 #endif
     if (d3d->GetDeviceCaps(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, &caps) != D3D_OK) {
         d3d->Release();

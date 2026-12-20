@@ -13,6 +13,7 @@
 #include "battle/BattleSetup.h"
 #include "cheats/CheatCommands.h"
 #include "core/Angles.h"
+#include "core/MathUtil.h"
 #ifdef PIRATES_MODERN
 #include "core/FrameTime.h"
 #include "core/Remarks.h"
@@ -3451,7 +3452,7 @@ DuelOutcome* Duel(int stage, DuelOutcome* pOutcome, int playerCrew, int playerLe
             if (enemyFallTime >= 0) {
                 SceneModelPtr& faller = enemyCrew[enemyFallIndex];
                 DrawModelAt(faller, enemyFallX, -100, g_duelWaterLevel,
-                             ANGLE_DEGREES(enemyFallX), 0, 0, enemyFallAnim, enemyFallTime, 100);
+                             DegreesToHeading(enemyFallX), 0, 0, enemyFallAnim, enemyFallTime, 100);
                 if (!(g_gameFlags & GF_Paused)) {
                     if (enemyFallTime == 0 && g_duelEnemyFallStartMs == -1) {
 #ifdef PIRATES_MODERN
@@ -3740,8 +3741,14 @@ DuelOutcome* Duel(int stage, DuelOutcome* pOutcome, int playerCrew, int playerLe
 #endif
                 }
                 const DuelStagePlacement& place = g_duelStagePlacements[placement];
+#ifdef PIRATES_MODERN
+                // With the fraction: whole steps are 20 ms of the camera's path, which showed as jerks above 32 fps.
+                double poseMs = (cameraTime + cameraTimeCarry) * 20.0;
+#else
+                int poseMs = cameraTime * 20;
+#endif
                 PoseSceneCameraAt(cameraModel, placement == 1 ? DCAM_TavernUpperFloor : DCAM_TavernGroundFloor,
-                                  cameraTime * 20, place.x, place.y, place.z + g_duelWaterLevel,
+                                  poseMs, place.x, place.y, place.z + g_duelWaterLevel,
                                   ANGLE_DEGREES(place.heading), 0, 0);
             }
         } else if (g_duelLocation == DST_GardenPool) {
@@ -3933,7 +3940,7 @@ DuelOutcome* Duel(int stage, DuelOutcome* pOutcome, int playerCrew, int playerLe
         }
         if (g_duelCameraSpinDegrees != -1) {
             // A turn of the camera round the fighters, in degrees.
-            int heading = 0xe0000000 - (int)(g_duelCameraSpinDegrees * -ANGLE_UNITS_PER_DEGREE);
+            int heading = 0xe0000000 - X87Ftol(g_duelCameraSpinDegrees * -ANGLE_UNITS_PER_DEGREE);
             g_cameraOrbitDistance = 0xa0;
             PlaceCamera(g_cameraTargetX - SafeGetAxisAlignedDistance(heading, 225),
                          g_cameraTargetY - SafeGetAxisAlignedDistance(heading + ANGLE_QUARTER_TURN, 225),

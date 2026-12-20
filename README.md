@@ -4,7 +4,7 @@
 > [Sid Meier's Pirates: Director's Cut](https://github.com/Tamamo-no-Bae/Pirates-DirectorsCut) mod onto Pirates64:
 > Venice as an eighth nation, Bermuda, Pirates/Indians/Jesuits as full powers, restored cut content (land-battle
 > artillery, the Boarding Platform, waterfalls, world events) and more. All mod code is under `#ifdef PIRATES_DC`
-> (new code in `src/dc/`), each feature switchable in Config.ini `[DirectorsCut]`. Base: upstream `3f723c5`.
+> (new code in `src/dc/`), each feature switchable in Config.ini `[DirectorsCut]`. Base: upstream `cf50b1a` (1.3.1 and the fixes after it).
 > It needs the mod's new asset files (Pak9.FPK, town music, governor voice) in `Assets\`; the
 > [releases](https://github.com/Tamamo-no-Bae/pirates/releases) carry a ready build with them.
 > Everything below is the upstream README.
@@ -44,6 +44,9 @@ You need:
 - **A graphics card and driver with Vulkan 1.4**, for DXVK. There is no fallback to Windows' Direct3D 9.
 
 The `README.txt` in the archive covers settings, controls, saves and what to send when it crashes.
+
+There are also Linux (x86-64) and macOS (Apple silicon, arm64) builds, which use SDL3 instead of the Windows APIs; how to build
+and run them is in [`linux/README.md`](linux/README.md) and [`macos/README.md`](macos/README.md).
 
 ## Building it
 

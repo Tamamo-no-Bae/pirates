@@ -2,11 +2,19 @@
 #if defined(PIRATES_LINUX) || defined(PIRATES_MACOS)
 
 #include "platform/SdlHost.h"
+#include "platform/SdlKeys.h"
 
 #include <SDL3/SDL.h>
+#if defined(PIRATES_LINUX)
+#include <SDL3/SDL_vulkan.h>
+#endif
 
 #include <stdio.h>
 #include <string.h>
+
+#if defined(PIRATES_MACOS)
+extern "C" void PiratesMacFreeCmdW(void);
+#endif
 
 #include <deque>
 #include <mutex>
@@ -15,6 +23,9 @@ static SDL_Window* s_window;
 static SDL_Window* s_hiddenWindow;  // "destroyed", waiting for SdlShutdown
 static bool s_bBordered;
 static bool s_bFullscreenDesktop;  // the window covers its monitor: SDL's desktop full screen
+#if defined(PIRATES_MACOS)
+static bool s_bFullscreenExclusive;  // macOS: the window has taken a display mode (SdlSetExclusiveFullscreen)
+#endif
 static bool s_bQuitPosted;
 static int s_quitCode;
 static DWORD s_messageTime;
@@ -47,85 +58,12 @@ static void Post(UINT message, WPARAM wParam, LPARAM lParam) {
 
 // ---- Keys
 
-struct KeyName {
-    SDL_Scancode scancode;
-    BYTE vk;
-    BYTE scan;  // the PC keyboard's make code, as WM_KEYDOWN's lParam carries it
-    bool extended;
-};
-
-static const KeyName s_keys[] = {
-    {SDL_SCANCODE_ESCAPE, VK_ESCAPE, 0x01, false}, {SDL_SCANCODE_1, '1', 0x02, false},
-    {SDL_SCANCODE_2, '2', 0x03, false}, {SDL_SCANCODE_3, '3', 0x04, false}, {SDL_SCANCODE_4, '4', 0x05, false},
-    {SDL_SCANCODE_5, '5', 0x06, false}, {SDL_SCANCODE_6, '6', 0x07, false}, {SDL_SCANCODE_7, '7', 0x08, false},
-    {SDL_SCANCODE_8, '8', 0x09, false}, {SDL_SCANCODE_9, '9', 0x0a, false}, {SDL_SCANCODE_0, '0', 0x0b, false},
-    {SDL_SCANCODE_MINUS, VK_OEM_MINUS, 0x0c, false}, {SDL_SCANCODE_EQUALS, VK_OEM_PLUS, 0x0d, false},
-    {SDL_SCANCODE_BACKSPACE, VK_BACK, 0x0e, false}, {SDL_SCANCODE_TAB, VK_TAB, 0x0f, false},
-    {SDL_SCANCODE_Q, 'Q', 0x10, false}, {SDL_SCANCODE_W, 'W', 0x11, false}, {SDL_SCANCODE_E, 'E', 0x12, false},
-    {SDL_SCANCODE_R, 'R', 0x13, false}, {SDL_SCANCODE_T, 'T', 0x14, false}, {SDL_SCANCODE_Y, 'Y', 0x15, false},
-    {SDL_SCANCODE_U, 'U', 0x16, false}, {SDL_SCANCODE_I, 'I', 0x17, false}, {SDL_SCANCODE_O, 'O', 0x18, false},
-    {SDL_SCANCODE_P, 'P', 0x19, false}, {SDL_SCANCODE_LEFTBRACKET, VK_OEM_4, 0x1a, false},
-    {SDL_SCANCODE_RIGHTBRACKET, VK_OEM_6, 0x1b, false}, {SDL_SCANCODE_RETURN, VK_RETURN, 0x1c, false},
-    {SDL_SCANCODE_LCTRL, VK_CONTROL, 0x1d, false}, {SDL_SCANCODE_A, 'A', 0x1e, false},
-    {SDL_SCANCODE_S, 'S', 0x1f, false}, {SDL_SCANCODE_D, 'D', 0x20, false}, {SDL_SCANCODE_F, 'F', 0x21, false},
-    {SDL_SCANCODE_G, 'G', 0x22, false}, {SDL_SCANCODE_H, 'H', 0x23, false}, {SDL_SCANCODE_J, 'J', 0x24, false},
-    {SDL_SCANCODE_K, 'K', 0x25, false}, {SDL_SCANCODE_L, 'L', 0x26, false},
-    {SDL_SCANCODE_SEMICOLON, VK_OEM_1, 0x27, false}, {SDL_SCANCODE_APOSTROPHE, VK_OEM_7, 0x28, false},
-    {SDL_SCANCODE_GRAVE, VK_OEM_3, 0x29, false}, {SDL_SCANCODE_LSHIFT, VK_SHIFT, 0x2a, false},
-    {SDL_SCANCODE_BACKSLASH, VK_OEM_5, 0x2b, false}, {SDL_SCANCODE_Z, 'Z', 0x2c, false},
-    {SDL_SCANCODE_X, 'X', 0x2d, false}, {SDL_SCANCODE_C, 'C', 0x2e, false}, {SDL_SCANCODE_V, 'V', 0x2f, false},
-    {SDL_SCANCODE_B, 'B', 0x30, false}, {SDL_SCANCODE_N, 'N', 0x31, false}, {SDL_SCANCODE_M, 'M', 0x32, false},
-    {SDL_SCANCODE_COMMA, VK_OEM_COMMA, 0x33, false}, {SDL_SCANCODE_PERIOD, VK_OEM_PERIOD, 0x34, false},
-    {SDL_SCANCODE_SLASH, VK_OEM_2, 0x35, false}, {SDL_SCANCODE_RSHIFT, VK_SHIFT, 0x36, false},
-    {SDL_SCANCODE_KP_MULTIPLY, VK_MULTIPLY, 0x37, false}, {SDL_SCANCODE_LALT, VK_MENU, 0x38, false},
-    {SDL_SCANCODE_SPACE, VK_SPACE, 0x39, false}, {SDL_SCANCODE_CAPSLOCK, VK_CAPITAL, 0x3a, false},
-    {SDL_SCANCODE_F1, VK_F1, 0x3b, false}, {SDL_SCANCODE_F2, VK_F2, 0x3c, false},
-    {SDL_SCANCODE_F3, VK_F3, 0x3d, false}, {SDL_SCANCODE_F4, VK_F4, 0x3e, false},
-    {SDL_SCANCODE_F5, VK_F5, 0x3f, false}, {SDL_SCANCODE_F6, VK_F6, 0x40, false},
-    {SDL_SCANCODE_F7, VK_F7, 0x41, false}, {SDL_SCANCODE_F8, VK_F8, 0x42, false},
-    {SDL_SCANCODE_F9, VK_F9, 0x43, false}, {SDL_SCANCODE_F10, VK_F10, 0x44, false},
-    {SDL_SCANCODE_NUMLOCKCLEAR, VK_NUMLOCK, 0x45, true}, {SDL_SCANCODE_SCROLLLOCK, VK_SCROLL, 0x46, false},
-    // The number pad is the game's main control: its keys are always the digits, whatever Num Lock says.
-    {SDL_SCANCODE_KP_7, VK_NUMPAD7, 0x47, false}, {SDL_SCANCODE_KP_8, VK_NUMPAD8, 0x48, false},
-    {SDL_SCANCODE_KP_9, VK_NUMPAD9, 0x49, false}, {SDL_SCANCODE_KP_MINUS, VK_SUBTRACT, 0x4a, false},
-    {SDL_SCANCODE_KP_4, VK_NUMPAD4, 0x4b, false}, {SDL_SCANCODE_KP_5, VK_NUMPAD5, 0x4c, false},
-    {SDL_SCANCODE_KP_6, VK_NUMPAD6, 0x4d, false}, {SDL_SCANCODE_KP_PLUS, VK_ADD, 0x4e, false},
-    {SDL_SCANCODE_KP_1, VK_NUMPAD1, 0x4f, false}, {SDL_SCANCODE_KP_2, VK_NUMPAD2, 0x50, false},
-    {SDL_SCANCODE_KP_3, VK_NUMPAD3, 0x51, false}, {SDL_SCANCODE_KP_0, VK_NUMPAD0, 0x52, false},
-    {SDL_SCANCODE_KP_PERIOD, VK_DECIMAL, 0x53, false}, {SDL_SCANCODE_NONUSBACKSLASH, VK_OEM_102, 0x56, false},
-    {SDL_SCANCODE_F11, VK_F11, 0x57, false}, {SDL_SCANCODE_F12, VK_F12, 0x58, false},
-    {SDL_SCANCODE_KP_ENTER, VK_RETURN, 0x1c, true}, {SDL_SCANCODE_RCTRL, VK_CONTROL, 0x1d, true},
-    {SDL_SCANCODE_KP_DIVIDE, VK_DIVIDE, 0x35, true}, {SDL_SCANCODE_PRINTSCREEN, VK_SNAPSHOT, 0x37, true},
-    {SDL_SCANCODE_RALT, VK_MENU, 0x38, true}, {SDL_SCANCODE_PAUSE, VK_PAUSE, 0x45, false},
-    {SDL_SCANCODE_HOME, VK_HOME, 0x47, true}, {SDL_SCANCODE_UP, VK_UP, 0x48, true},
-    {SDL_SCANCODE_PAGEUP, VK_PRIOR, 0x49, true}, {SDL_SCANCODE_LEFT, VK_LEFT, 0x4b, true},
-    {SDL_SCANCODE_RIGHT, VK_RIGHT, 0x4d, true}, {SDL_SCANCODE_END, VK_END, 0x4f, true},
-    {SDL_SCANCODE_DOWN, VK_DOWN, 0x50, true}, {SDL_SCANCODE_PAGEDOWN, VK_NEXT, 0x51, true},
-    {SDL_SCANCODE_INSERT, VK_INSERT, 0x52, true}, {SDL_SCANCODE_DELETE, VK_DELETE, 0x53, true},
-#if defined(PIRATES_MACOS)
-    // Command is the Control of the game's shortcuts (the Windows key does not exist on a Mac).
-    {SDL_SCANCODE_LGUI, VK_CONTROL, 0x1d, false}, {SDL_SCANCODE_RGUI, VK_CONTROL, 0x1d, true},
-#else
-    {SDL_SCANCODE_LGUI, VK_LWIN, 0x5b, true}, {SDL_SCANCODE_RGUI, VK_RWIN, 0x5c, true},
-#endif
-    {SDL_SCANCODE_APPLICATION, VK_APPS, 0x5d, true},
-};
-
 // The modifiers that count as Control: Command as well on a Mac.
 #if defined(PIRATES_MACOS)
 static const SDL_Keymod CTRL_MODS = SDL_KMOD_CTRL | SDL_KMOD_GUI;
 #else
 static const SDL_Keymod CTRL_MODS = SDL_KMOD_CTRL;
 #endif
-
-static const KeyName* KeyOfScancode(SDL_Scancode scancode) {
-    for (size_t i = 0; i < sizeof(s_keys) / sizeof(s_keys[0]); ++i) {
-        if (s_keys[i].scancode == scancode) {
-            return &s_keys[i];
-        }
-    }
-    return NULL;
-}
 
 static bool ScancodeDown(SDL_Scancode scancode) {
     int count = 0;
@@ -163,12 +101,9 @@ static bool VirtualKeyDown(int vk) {
     default:
         break;
     }
-    for (size_t i = 0; i < sizeof(s_keys) / sizeof(s_keys[0]); ++i) {
-        if (s_keys[i].vk == vk && ScancodeDown(s_keys[i].scancode)) {
-            return true;
-        }
-    }
-    return false;
+    int count = 0;
+    const bool* state = SDL_GetKeyboardState(&count);
+    return state != NULL && TableKeyDown(vk, state, count);
 }
 
 void SdlSetKeyHook(SHORT (*hook)(int virtualKey)) {
@@ -186,7 +121,7 @@ SHORT SdlKeyState(int virtualKey) {
     if (s_window == NULL || (SDL_GetWindowFlags(s_window) & SDL_WINDOW_INPUT_FOCUS) == 0) {
         return 0;
     }
-    // Num Lock is never "held": the number pad is always digits here (see s_keys).
+    // Num Lock is never "held": it is always off here, as the game keeps it (see s_keys in SdlKeys.h).
     if (virtualKey == VK_NUMLOCK) {
         return 0;
     }
@@ -195,7 +130,7 @@ SHORT SdlKeyState(int virtualKey) {
 
 SHORT SdlKeyToggle(int virtualKey) {
     if (virtualKey == VK_NUMLOCK) {
-        return 1;
+        return 0;  // always off, as the game keeps it (SetNumLock); the pad is the arrow block (see s_keys in SdlKeys.h)
     }
     if (virtualKey == VK_CAPITAL) {
         return (SDL_GetModState() & SDL_KMOD_CAPS) != 0 ? 1 : 0;
@@ -298,6 +233,12 @@ static WPARAM MouseKeyFlags() {
     if ((buttons & SDL_BUTTON_MMASK) != 0) {
         flags |= MK_MBUTTON;
     }
+    if ((buttons & SDL_BUTTON_X1MASK) != 0) {
+        flags |= MK_XBUTTON1;
+    }
+    if ((buttons & SDL_BUTTON_X2MASK) != 0) {
+        flags |= MK_XBUTTON2;
+    }
     if ((modifiers & SDL_KMOD_SHIFT) != 0) {
         flags |= MK_SHIFT;
     }
@@ -330,7 +271,7 @@ static void PostSize() {
 
 // The printable character a key press types (0: none) while SDL's text input is off (SdlHost.h, "Typed text"): the
 // key's in the keyboard's layout with the modifiers held, as far as one key gives one Latin-1 character. The number
-// pad's digits with Num Lock on only, as text input gives them and as Windows does.
+// pad's digits never: Num Lock is off.
 static WPARAM TypedCharacter(const SDL_KeyboardEvent* key) {
     if ((key->mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)) != 0) {
         return 0;
@@ -345,11 +286,7 @@ static WPARAM TypedCharacter(const SDL_KeyboardEvent* key) {
         break;
     }
     if (key->scancode >= SDL_SCANCODE_KP_1 && key->scancode <= SDL_SCANCODE_KP_PERIOD) {
-        if ((key->mod & SDL_KMOD_NUM) == 0) {
-            return 0;
-        }
-        return key->scancode == SDL_SCANCODE_KP_PERIOD ? '.'
-               : key->scancode == SDL_SCANCODE_KP_0 ? '0' : '1' + (key->scancode - SDL_SCANCODE_KP_1);
+        return 0;  // Num Lock is off: the pad types nothing (SDL's text input still gives digits to text fields)
     }
     SDL_Keycode code = SDL_GetKeyFromScancode(key->scancode, key->mod, false);
     if (code >= 32 && code < 256 && code != SDLK_DELETE) {
@@ -357,6 +294,11 @@ static WPARAM TypedCharacter(const SDL_KeyboardEvent* key) {
     }
     return 0;
 }
+
+// The window's size is still changing (a drag, or the compositor's steps): until it has been steady this long.
+static const Uint64 SIZE_SETTLE_MS = 200;
+static bool s_bSizeSettling;
+static Uint64 s_sizeSettleAt;
 
 // Turns one SDL event into the game's messages (none, one or two), at the end of the queue.
 static void Translate(const SDL_Event* event) {
@@ -374,6 +316,17 @@ static void Translate(const SDL_Event* event) {
         Post(WM_ACTIVATEAPP, FALSE, 0);
         break;
     case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+        // A drag of the border sends a size per frame; Windows' size-move messages bracket it, so the game
+        // applies the size once, when it has settled (PumpEvents).
+        if ((SDL_GetWindowFlags(s_window) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_FULLSCREEN)) == 0) {
+            if (!s_bSizeSettling) {
+                s_bSizeSettling = true;
+                Post(WM_ENTERSIZEMOVE, 0, 0);
+            }
+            s_sizeSettleAt = SDL_GetTicks() + SIZE_SETTLE_MS;
+        }
+        PostSize();
+        break;
     case SDL_EVENT_WINDOW_MINIMIZED:
     case SDL_EVENT_WINDOW_MAXIMIZED:
     case SDL_EVENT_WINDOW_RESTORED:
@@ -401,7 +354,8 @@ static void Translate(const SDL_Event* event) {
         if (key->vk == VK_F10) {
             system = true;
         }
-        Post(down ? (system ? WM_SYSKEYDOWN : WM_KEYDOWN) : (system ? WM_SYSKEYUP : WM_KEYUP), key->vk, lParam);
+        Post(down ? (system ? WM_SYSKEYDOWN : WM_KEYDOWN) : (system ? WM_SYSKEYUP : WM_KEYUP),
+             KeyPostedVk(key, SDL_TextInputActive(s_window)), lParam);
         if (down && !system) {
             // The characters that Windows' TranslateMessage makes of keys that type no text.
             bool control = (event->key.mod & CTRL_MODS) != 0;
@@ -464,6 +418,11 @@ static void Translate(const SDL_Event* event) {
             break;
         case SDL_BUTTON_X1:
         case SDL_BUTTON_X2:
+            // Windows' key-state word has the pressed X button set on the down, clear on the up.
+            flags &= ~(WPARAM)(MK_XBUTTON1 | MK_XBUTTON2);
+            if (down) {
+                flags |= event->button.button == SDL_BUTTON_X1 ? MK_XBUTTON1 : MK_XBUTTON2;
+            }
             Post(down ? WM_XBUTTONDOWN : WM_XBUTTONUP,
                  MAKEWPARAM(flags, event->button.button == SDL_BUTTON_X1 ? XBUTTON1 : XBUTTON2), point);
             break;
@@ -473,10 +432,16 @@ static void Translate(const SDL_Event* event) {
         break;
     }
     case SDL_EVENT_MOUSE_WHEEL: {
-        int delta = (int)(event->wheel.y * WHEEL_DELTA);
+        // Whole notches only: touchpads and hi-res wheels send fractions (SDL accumulates them in integer_y), and the
+        // game takes every message as one step.
+        int delta = (int)event->wheel.integer_y * WHEEL_DELTA;
         if (delta != 0) {
+            // Windows gives the wheel's point in screen coordinates (the other mouse messages' are the client's).
+            LPARAM client = MousePoint(event->wheel.mouse_x, event->wheel.mouse_y);
+            POINT point = {(short)LOWORD(client), (short)HIWORD(client)};
+            SdlClientToScreen(&point);
             Post(WM_MOUSEWHEEL, MAKEWPARAM(MouseKeyFlags(), (WORD)(short)delta),
-                 MousePoint(event->wheel.mouse_x, event->wheel.mouse_y));
+                 MAKELPARAM((WORD)(short)point.x, (WORD)(short)point.y));
         }
         break;
     }
@@ -495,6 +460,10 @@ static void PumpEvents() {
         if (s_window != NULL) {
             Translate(&event);
         }
+    }
+    if (s_bSizeSettling && SDL_GetTicks() >= s_sizeSettleAt) {
+        s_bSizeSettling = false;
+        Post(WM_EXITSIZEMOVE, 0, 0);
     }
 }
 
@@ -600,6 +569,15 @@ void SdlPlaceWindow(int x, int y, int width, int height, bool move, bool resize)
         height = currentHeight;
     }
     if (!s_bBordered && CoversDisplay(x, y, width, height)) {
+#if defined(PIRATES_MACOS)
+        if (s_bFullscreenExclusive) {
+            // Out of an exclusive mode first: the desktop's own mode is borderless.
+            SDL_SetWindowFullscreen(s_window, false);
+            SDL_SyncWindow(s_window);
+            s_bFullscreenExclusive = false;
+            s_bFullscreenDesktop = false;
+        }
+#endif
         if (!s_bFullscreenDesktop) {
             SDL_SetWindowPosition(s_window, x, y);
             SDL_SetWindowFullscreenMode(s_window, NULL);
@@ -608,6 +586,13 @@ void SdlPlaceWindow(int x, int y, int width, int height, bool move, bool resize)
         }
         return;
     }
+#if defined(PIRATES_MACOS)
+    if (s_bFullscreenExclusive) {
+        SDL_SetWindowFullscreen(s_window, false);
+        SDL_SyncWindow(s_window);
+        s_bFullscreenExclusive = false;
+    }
+#endif
     if (s_bFullscreenDesktop) {
         SDL_SetWindowFullscreen(s_window, false);
         s_bFullscreenDesktop = false;
@@ -645,14 +630,68 @@ void SdlSetMinimumSize(int width, int height) {
     }
 }
 
+#if defined(PIRATES_LINUX)
+// Whether Vulkan has a loader, makes an instance and shows a physical device: DXVK throws out of Direct3DCreate9 when it
+// has none (and the game has no exception handling), so this asks first. Only what the loader's entry points need is
+// declared here (the Vulkan headers are not a build dependency).
+bool SdlVulkanUsable() {
+    typedef int (*CreateInstanceFn)(const void* info, const void* allocator, void** instance);
+    typedef int (*EnumerateFn)(void* instance, unsigned int* count, void* devices);
+    typedef void (*DestroyInstanceFn)(void* instance, const void* allocator);
+    typedef void* (*GetProcFn)(void* instance, const char* name);
+    struct InstanceInfo {  // VkInstanceCreateInfo
+        int sType;
+        const void* pNext;
+        unsigned int flags;
+        const void* applicationInfo;
+        unsigned int layerCount;
+        const char* const* layers;
+        unsigned int extensionCount;
+        const char* const* extensions;
+    };
+    if (!SDL_Vulkan_LoadLibrary(NULL)) {
+        fprintf(stderr, "pirates64: Vulkan: %s\n", SDL_GetError());
+        return false;
+    }
+    bool usable = false;
+    GetProcFn getProc = (GetProcFn)SDL_Vulkan_GetVkGetInstanceProcAddr();
+    CreateInstanceFn create = getProc != NULL ? (CreateInstanceFn)getProc(NULL, "vkCreateInstance") : NULL;
+    if (create != NULL) {
+        InstanceInfo info = {};
+        info.sType = 1;  // VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO
+        void* instance = NULL;
+        if (create(&info, NULL, &instance) == 0 && instance != NULL) {
+            EnumerateFn enumerate = (EnumerateFn)getProc(instance, "vkEnumeratePhysicalDevices");
+            DestroyInstanceFn destroy = (DestroyInstanceFn)getProc(instance, "vkDestroyInstance");
+            unsigned int count = 0;
+            usable = enumerate != NULL && enumerate(instance, &count, NULL) == 0 && count > 0;
+            if (destroy != NULL) {
+                destroy(instance, NULL);
+            }
+        }
+    }
+    SDL_Vulkan_UnloadLibrary();
+    if (!usable) {
+        fprintf(stderr, "pirates64: Vulkan: no loader, instance or graphics device\n");
+    }
+    return usable;
+}
+
+#endif
+
 HWND SdlCreateWindow(const char* title, const RECT* frame, bool bordered, bool resizable, bool hidden) {
     if (s_window != NULL) {
         return NULL;
     }
+#if defined(PIRATES_MACOS)
+    // SDL_WINDOW_METAL: Direct3D is d3d9metal, which makes its CAMetalLayer view on this window.
+    SDL_WindowFlags flags = SDL_WINDOW_METAL | SDL_WINDOW_HIDDEN;
+#else
     // SDL_WINDOW_VULKAN: Direct3D is DXVK, which makes its Vulkan surface on this window.
     SDL_WindowFlags flags = SDL_WINDOW_VULKAN | SDL_WINDOW_HIDDEN;
+#endif
     // On macOS the game's sizes are pixels and SDL's are points: SdlPlaceWindow converts, and SdlGetClientRect and the
-    // mouse are in pixels (the drawable, which DXVK's swapchain takes the size of).
+    // mouse are in pixels (the drawable, which the swap chain takes the size of).
     flags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
     if (resizable) {
         flags |= SDL_WINDOW_RESIZABLE;
@@ -660,6 +699,10 @@ HWND SdlCreateWindow(const char* title, const RECT* frame, bool bordered, bool r
     if (!bordered) {
         flags |= SDL_WINDOW_BORDERLESS;
     }
+#if defined(PIRATES_MACOS)
+    // SDL's Cocoa menu exists by now (SDL_Init video); Cmd+W is the game's Ctrl+W, not Close (macos/CocoaMenu.mm).
+    PiratesMacFreeCmdW();
+#endif
     s_window = SDL_CreateWindow(title != NULL ? title : "", frame->right - frame->left, frame->bottom - frame->top,
                                 flags);
     if (s_window == NULL) {
@@ -735,7 +778,7 @@ void SdlDestroyWindow() {
         s_textEntryDepth = 0;
         SDL_StopTextInput(s_window);
     }
-    // The game gives up its window before it releases Direct3D, and DXVK's swap chain still needs the window's
+    // The game gives up its window before it releases Direct3D, whose swap chain still needs the window's
     // connection to the display then.
     SDL_HideWindow(s_window);
     s_hiddenWindow = s_window;
@@ -1021,5 +1064,137 @@ bool SdlGetDesktopMode(HMONITOR monitor, int* width, int* height, int* refreshRa
     *refreshRate = (int)(mode->refresh_rate + 0.5f);
     return true;
 }
+
+#if defined(PIRATES_MACOS)
+// Sizes are in pixels in the game and, for a display mode, in points in SDL: w * pixel_density.
+static int ModePixels(int points, float density) {
+    return (int)lroundf((float)points * (density > 0.0f ? density : 1.0f));
+}
+
+int SdlGetMonitorModeSizes(HMONITOR monitor, int* widths, int* heights, int capacity) {
+    SDL_DisplayID display = monitor != NULL ? (SDL_DisplayID)(uintptr_t)monitor : SDL_GetPrimaryDisplay();
+    int count = 0;
+    auto add = [&](int width, int height) {
+        for (int i = 0; i < count; i++) {
+            if (widths[i] == width && heights[i] == height) {
+                return;
+            }
+        }
+        if (count < capacity) {
+            widths[count] = width;
+            heights[count] = height;
+            count++;
+        }
+    };
+    const SDL_DisplayMode* desktop = SDL_GetDesktopDisplayMode(display);
+    if (desktop != NULL) {
+        add(ModePixels(desktop->w, desktop->pixel_density), ModePixels(desktop->h, desktop->pixel_density));
+    }
+    int modeCount = 0;
+    SDL_DisplayMode** modes = SDL_GetFullscreenDisplayModes(display, &modeCount);
+    if (modes != NULL) {
+        // The sizes of the density 1 modes are real pixels; the others are the same sizes at half (or less) the
+        // points, or supersampled ones. Only when there is no density 1 mode are the others all there is.
+        bool anyDensityOne = false;
+        for (int i = 0; i < modeCount; i++) {
+            if (modes[i]->pixel_density <= 1.0f) {
+                anyDensityOne = true;
+                add(modes[i]->w, modes[i]->h);
+            }
+        }
+        if (!anyDensityOne) {
+            for (int i = 0; i < modeCount; i++) {
+                add(ModePixels(modes[i]->w, modes[i]->pixel_density), ModePixels(modes[i]->h, modes[i]->pixel_density));
+            }
+        }
+        SDL_free(modes);
+    }
+    return count;
+}
+
+// The mode of a display with this pixel size: the desktop's density first, then the refresh rate nearest the desktop's.
+static bool FindModeOfPixelSize(SDL_DisplayID display, int width, int height, SDL_DisplayMode* out) {
+    const SDL_DisplayMode* desktop = SDL_GetDesktopDisplayMode(display);
+    int modeCount = 0;
+    SDL_DisplayMode** modes = SDL_GetFullscreenDisplayModes(display, &modeCount);
+    if (modes == NULL) {
+        return false;
+    }
+    const SDL_DisplayMode* best = NULL;
+    float bestScore = 0.0f;
+    for (int i = 0; i < modeCount; i++) {
+        const SDL_DisplayMode* mode = modes[i];
+        if (ModePixels(mode->w, mode->pixel_density) != width || ModePixels(mode->h, mode->pixel_density) != height) {
+            continue;
+        }
+        float score = 0.0f;
+        if (desktop != NULL) {
+            score += (mode->pixel_density == desktop->pixel_density ? 0.0f : 1000.0f);
+            score += fabsf(mode->refresh_rate - desktop->refresh_rate);
+        }
+        if (best == NULL || score < bestScore) {
+            best = mode;
+            bestScore = score;
+        }
+    }
+    if (best != NULL) {
+        *out = *best;
+    }
+    SDL_free(modes);
+    return best != NULL;
+}
+
+// Exclusive full screen: the window takes the display mode whose pixel size is the back buffer's (the desktop's mode at
+// the desktop's size, which changes nothing). apply is false for a scripted run, which only logs the choice.
+bool SdlSetExclusiveFullscreen(HMONITOR monitor, int width, int height, bool apply) {
+    SDL_DisplayID display = monitor != NULL ? (SDL_DisplayID)(uintptr_t)monitor
+                            : s_window != NULL ? SDL_GetDisplayForWindow(s_window) : 0;
+    if (display == 0) {
+        display = SDL_GetPrimaryDisplay();
+    }
+    SDL_DisplayMode mode;
+    if (!FindModeOfPixelSize(display, width, height, &mode)) {
+        // A size the display has no mode of: the desktop's mode, the back buffer stretched to it.
+        const SDL_DisplayMode* desktop = SDL_GetDesktopDisplayMode(display);
+        if (desktop == NULL) {
+            return false;
+        }
+        mode = *desktop;
+    }
+    fprintf(stderr, "pirates64: exclusive %d x %d: display mode %d x %d points, density %.1f, %.0f Hz\n", width,
+            height, mode.w, mode.h, mode.pixel_density, mode.refresh_rate);
+    if (!apply || s_window == NULL) {
+        return true;
+    }
+    SDL_Rect bounds;
+    if (SDL_GetDisplayBounds(display, &bounds)) {
+        SDL_SetWindowPosition(s_window, bounds.x, bounds.y);
+    }
+    // A failed step leaves the window in the borderless desktop full screen (the mode of the desktop's size, which
+    // is what an exclusive mode of the desktop's size is anyway); the error is logged once.
+    bool modeSet = SDL_SetWindowFullscreenMode(s_window, &mode);
+    bool fullscreen = modeSet && SDL_SetWindowFullscreen(s_window, true);
+    if (!fullscreen) {
+        static bool s_logged;
+        if (!s_logged) {
+            s_logged = true;
+            fprintf(stderr, "pirates64: exclusive full screen failed (%s): %s; using desktop full screen\n",
+                    modeSet ? "SDL_SetWindowFullscreen" : "SDL_SetWindowFullscreenMode", SDL_GetError());
+        }
+        SDL_SetWindowFullscreenMode(s_window, NULL);
+        if (!SDL_SetWindowFullscreen(s_window, true)) {
+            return false;
+        }
+        SDL_SyncWindow(s_window);
+        s_bFullscreenDesktop = true;
+        s_bFullscreenExclusive = false;
+        return false;
+    }
+    SDL_SyncWindow(s_window);
+    s_bFullscreenDesktop = false;
+    s_bFullscreenExclusive = true;
+    return true;
+}
+#endif
 
 #endif  // PIRATES_LINUX or PIRATES_MACOS

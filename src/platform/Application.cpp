@@ -506,8 +506,24 @@ bool CreateGameWindow(GameApp* app, HINSTANCE hInstance, const char* title, int 
         int y = work.top + (pointsHeight < work.bottom - work.top ? (work.bottom - work.top - pointsHeight) / 2 : 0);
         SetRect(&frame, x, y, x + clientWidth, y + clientHeight);
     }
+#if defined(PIRATES_MACOS)
+    // A scripted run's window is never shown. Exclusive: shown once it has taken its display mode.
+    bool exclusive = fullscreen && g_windowMode != WMODE_Borderless;
+    app->m_hWnd = SdlCreateWindow(title, &frame, bordered, bordered, g_bHeadlessTest || exclusive);
+    if (app->m_hWnd != NULL && exclusive) {
+        SdlSetExclusiveFullscreen(GetGameMonitor(), clientWidth, clientHeight, !g_bHeadlessTest);
+        if (!g_bHeadlessTest) {
+            SdlShowWindow(SW_SHOW);
+        }
+    }
+    // SDL's own activation request runs before any window exists and WindowServer refuses it from a terminal launch.
+    if (app->m_hWnd != NULL && !g_bHeadlessTest) {
+        SdlRaiseWindow();
+    }
+#else
     // A scripted run's window is never shown.
     app->m_hWnd = SdlCreateWindow(title, &frame, bordered, bordered, g_bHeadlessTest);
+#endif
     if (app->m_hWnd != NULL) {
         app->m_hInstance = hInstance;
         if (bordered) {
@@ -515,6 +531,15 @@ bool CreateGameWindow(GameApp* app, HINSTANCE hInstance, const char* title, int 
             SdlSetMinimumSize(MIN_WINDOW_CLIENT_WIDTH, MIN_WINDOW_CLIENT_HEIGHT);
         }
     }
+#if defined(PIRATES_LINUX)
+    else {
+        // Normally the window without Vulkan support (SDL_WINDOW_VULKAN), or no display at all.
+        SdlMessageBox("Unable to initialize DirectX.\n\nThe game window could not be created.\n\nThis version draws "
+                      "through DXVK (d3d9x64.dll), which needs a graphics card and driver with Vulkan 1.4 support. "
+                      "Update the graphics driver and try again.",
+                      "Initialization Error", MB_OK | MB_ICONERROR);
+    }
+#endif
     return app->m_hWnd != NULL;
 }
 #else

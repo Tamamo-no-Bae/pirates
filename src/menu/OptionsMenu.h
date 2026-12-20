@@ -29,6 +29,7 @@ enum eOptionRow {
     OPT_AdvancedLighting,
 #ifdef PIRATES_MODERN
     OPT_TextureFiltering,     // render/Renderer.h's eTextureFiltering, a list; in place of the Trilinear check box
+    OPT_Antialiasing,         // render/Renderer.h's g_antialiasing and g_bSupersampling, a list; the samples at once
     OPT_VSync,                // render/FramePacing.h's g_bVsync, a check box; applied at once (a device reset)
     OPT_FrameRateLimit,       // render/FramePacing.h's g_frameRateLimit, a list; applied at once
     OPT_FieldOfView,          // render/GameCamera.h's g_fieldOfView, a slider in degrees; applied at once
@@ -42,6 +43,10 @@ enum eOptionRow {
     OPT_SoundVolume,
     OPT_DanceMusicVolume,
     OPT_3DSoundDriver,
+#if defined(PIRATES_LINUX) || defined(PIRATES_MACOS)
+    OPT_HeadphoneAudio,       // audio/AudioDriver.h's g_headphoneAudio, a choice; the next start. Shown only where
+                              // the audio has a 3D back end (MilesHeadphoneAudioAvailable)
+#endif
     OPT_ExitAudioSettings,
 #ifdef PIRATES_MODERN
     // The Challenge settings (game/Challenge.h), on two pages: headings (IsOptionHeading), check boxes and choices

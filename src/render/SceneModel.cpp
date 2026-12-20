@@ -6,6 +6,11 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
+#if defined(PIRATES_MACOS)
+#include <algorithm>
+#include <utility>
+#include <vector>
+#endif
 
 #include <NiPSysModifierCtlr.h>
 #include <NiTextureTransformController.h>
@@ -21,6 +26,9 @@
 #include "core/Remarks.h"
 #include "game/GameGlobals.h"
 #include "input/Input.h"
+#if defined(PIRATES_MACOS)
+#include "platform/SdlHost.h"
+#endif
 #include "quest/TreasureMaps.h"
 #include "render/AdvancedLighting.h"
 #include "render/EngineExtras.h"
@@ -867,6 +875,12 @@ void ReleaseSceneModels() {
 }
 
 void UpdateSceneModels() {
+#if defined(PIRATES_MACOS)
+    // Seeded: the particle systems draw rand in Animate, so the order must not follow heap addresses.
+    static std::vector<std::pair<int, SceneModel*> > s_toAnimate;
+    const bool ordered = SimClockEnabled();
+    s_toAnimate.clear();
+#endif
     NiTMapIterator pos = g_attachedSceneModels.GetFirstPos();
     while (pos != NULL) {
         SceneModel* model;
@@ -874,6 +888,12 @@ void UpdateSceneModels() {
         g_attachedSceneModels.GetNext(pos, model, attachedMs);
         if (model->m_bDrawn) {
             model->m_bDrawn = false;
+#if defined(PIRATES_MACOS)
+            if (ordered) {
+                s_toAnimate.push_back(std::make_pair(attachedMs, model));
+                continue;
+            }
+#endif
             model->Animate();
         } else {
             model->Detach();
@@ -894,6 +914,14 @@ void UpdateSceneModels() {
             }
         }
     }
+#if defined(PIRATES_MACOS)
+    if (ordered) {
+        std::sort(s_toAnimate.begin(), s_toAnimate.end());
+        for (size_t i = 0; i < s_toAnimate.size(); i++) {
+            s_toAnimate[i].second->Animate();
+        }
+    }
+#endif
     g_hudModelCount = 0;
 }
 
@@ -975,7 +1003,11 @@ bool SceneModel::Attach(int size) {
         }
         return false;
     }
-#ifdef PIRATES_MODERN
+#if defined(PIRATES_MACOS)
+    // A seeded run stores an attach serial: UpdateSceneModels animates in this order, not in the map's (heap address) order.
+    static int s_attachSerial;
+    g_attachedSceneModels.SetAt(this, SimClockEnabled() ? ++s_attachSerial : (int)GetElapsedTimeMs());
+#elif defined(PIRATES_MODERN)
     g_attachedSceneModels.SetAt(this, (int)GetElapsedTimeMs());  // whole ms: a stamp nothing reads
 #else
     g_attachedSceneModels.SetAt(this, GetElapsedTimeMs());
@@ -1280,6 +1312,17 @@ SceneModelAnimation* SceneModel::GetAnimation(int animation) {
             return spAnimation;
         }
     }
+#ifdef PIRATES_BUGFIX
+    // The English governors' .kfm file the 2710 suitor scene under code 38; the plain wide-faced daughter's, her
+    // displeased 21 under 36 (a dance model has dropped its .kfm after loading every animation, so no kfm test).
+    if (animation == 2710 || animation == 21) {
+        SceneModelAnimation* misfiled = GetAnimation(animation == 2710 ? 38 : 36);
+        if (misfiled != NULL
+            && strcmp(misfiled->m_spName->m_pcName, animation == 2710 ? "suitor_forshadow_ec2710" : "sad") == 0) {
+            return misfiled;
+        }
+    }
+#endif
     return NULL;
 }
 

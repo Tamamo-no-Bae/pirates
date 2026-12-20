@@ -135,7 +135,7 @@ int LoadShaderLibrary(const char* libDir, const char* fxDir, const char* libName
 // Loads the .nif (finishing any background load first) and returns its top node, named after the path and
 // updated, with no references; NULL when it does not load or its top object is not a NiNode.
 NiNode* LoadNif(const char* path);
-// Puts the load on the background list and starts the next one if the stream is idle; returns PollBackgroundLoads's.
+// Puts the load on the background list and starts the next one if the stream is idle; returns PollBackgroundLoads's (a macOS /seed= run only queues it; the next poll loads it).
 unsigned int QueueBackgroundLoad(SceneModelLoad* load);
 // Starts the next background load when the stream is idle; returns the number of loads not finished.
 unsigned int PollBackgroundLoads();
@@ -182,6 +182,39 @@ unsigned int GetDeviceMaxAnisotropy();
 // BeginWorldTextureFiltering). Needs the renderer: the engine's InitializeDeviceCaps fills the filter table when the
 // renderer is made, over what LoadConfigFile set.
 void SetTextureFiltering(eTextureFiltering setting);
+// The Antialiasing setting (Config.ini's [Modern] Antialiasing and Supersampling, the Video Settings' selector): the
+// back buffer's samples a pixel, 0 (off), 2, 4 or 8, and whether every sample is shaded (supersampling) or only the
+// edges gain (multisampling). Supersampling is DXVK's d3d9.forceSampleRateShading, so only where the game draws
+// through DXVK (on the Mac, libd3d9metal's PIRATES_D3D9METAL_SSAA), and from the next start: both read it when
+// Direct3D is made.
+#if defined(PIRATES_LINUX) || defined(PIRATES_MACOS) || defined(_WIN64)
+#define PIRATES_SUPERSAMPLING 1
+#endif
+struct AntialiasingChoice {
+    int samples;
+    bool supersampling;
+    const char* name;
+};
+#ifdef PIRATES_SUPERSAMPLING
+const int ANTIALIASING_CHOICES = 7;
+#else
+const int ANTIALIASING_CHOICES = 4;
+#endif
+extern const AntialiasingChoice g_antialiasingChoices[ANTIALIASING_CHOICES];
+extern int g_antialiasing;
+extern bool g_bSupersampling;
+// One of the choices for an ini value; anything else is 4.
+int ToAntialiasing(int value);
+// The setting's name as the options page shows it.
+const char* GetAntialiasingName();
+// Whether the device has this many samples a pixel for the back buffer and its depth buffer.
+bool IsAntialiasingSupported(int samples);
+// The sample count at once (a device reset), supersampling from the next start (on the Mac only turning it on or off);
+// true if the choice needs that start.
+bool SetAntialiasing(const AntialiasingChoice& choice);
+// Tells DXVK (on the Mac: libd3d9metal, through PIRATES_D3D9METAL_SSAA) about g_bSupersampling, before the first
+// Direct3DCreate9.
+void ApplySupersampling();
 // Around the world part of a frame (render/FrameRender's DrawScene): the anisotropy is applied to the world's
 // textures only, not to the HUD, text, backdrops or the render-target passes outside it.
 void BeginWorldTextureFiltering();

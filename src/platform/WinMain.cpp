@@ -205,6 +205,10 @@ static constexpr FixOption s_fixOptions[] = {
     {FIX_DanceLateFlourish, "DanceLateFlourish", "Dance: next step before beat"},
     {FIX_DanceSymmetricFlourish, "DanceSymmetricFlourish", "Dance: even flourish window"},
     {FIX_AppointedTownAttack, "AppointedTownAttack", "Attack towns you handed over"},
+    {FIX_NationUniforms, "NationUniforms", "Land battle: nation uniforms"},
+    {FIX_SeaLife, "SeaLife", "Gulls and dolphins at sea"},
+    {FIX_BarbadosLanding, "BarbadosLanding", "Landing on Barbados"},
+    {FIX_SmallIslandLanding, "SmallIslandLanding", "Landing on small islands"},
 };
 static_assert(sizeof(s_fixOptions) / sizeof(s_fixOptions[0]) == FIX_COUNT, "an entry for every gameplay fix");
 static constexpr bool AreFixOptionsInOrder() {
@@ -279,6 +283,10 @@ static const char* const CONFIG_SCENE_FADES = "SceneFades";
 // anisotropic). It takes over from TrilinearFiltering, which is still written to agree with it (0 for bilinear only).
 // A file without it gets anisotropic 16x, whatever TrilinearFiltering says.
 static const char* const CONFIG_TEXTURE_FILTERING = "TextureFiltering";
+// Antialiasing, in [Modern]: render/Renderer.h's g_antialiasing (0 off, 2 / 4 / 8 samples a pixel) and g_bSupersampling.
+// A file without them gets 4, multisampled.
+static const char* const CONFIG_ANTIALIASING = "Antialiasing";
+static const char* const CONFIG_SUPERSAMPLING = "Supersampling";
 // Frame pacing, in [Modern] (render/FramePacing.h): VSync 1 waits for the display's refresh (in a window too), and
 // FrameRateLimit is the most frames a second (0 none). A file without them gets vertical sync and no limit.
 static const char* const CONFIG_VSYNC = "VSync";
@@ -311,6 +319,9 @@ static const char* const CONFIG_DUEL_LENIENCY = "DuelLeniency";
 #if defined(PIRATES_LINUX) || defined(PIRATES_MACOS)
 // The on-screen keyboard at a name field, in [Modern]: platform/SdlHost.h's g_bSteamKeyboard.
 static const char* const CONFIG_STEAM_KEYBOARD = "SteamKeyboard";
+// How the 3D sounds are rendered, in [Modern]: audio/AudioDriver.h's g_headphoneAudio (0 the stereo pan, 1 the best 3D
+// back end there is (Apple's on macOS, else our HRTF), 2 our own HRTF; docs/features/headphone_audio.md). Taken when the audio driver opens.
+static const char* const CONFIG_HEADPHONE_AUDIO = "HeadphoneAudio";
 #endif
 #if defined(PIRATES_MACOS)
 // The back buffer's share of the window's drawable (the Retina backing resolution) in borderless mode, in [Modern]:
@@ -440,6 +451,16 @@ void LoadConfigFile(const char* fileName) {
         g_dcEnabled[i] = true;
     }
 #endif
+#ifdef PIRATES_DC
+    // Director's Cut: the ambient flocks default to rare instead of never (Config.ini still overrides): dolphins
+    // 1 in 1500 sailing ticks, at most 2; parrots near the coast 1 in 2500, at most 3 (FINDINGS 18).
+    g_maxDolphins = 2;
+    g_dolphinFreq = 1500;
+    g_dolphinsStartAt = 4;
+    g_maxGulls = 3;
+    g_gullFreq = 2500;
+    g_gullsEndAt = 1;
+#endif
     if (ini.Load(path.m_chars)) {
         int value;
         ini.SetGroup(CONFIG_GROUP);
@@ -539,7 +560,14 @@ void LoadConfigFile(const char* fileName) {
         ini.GetString(CONFIG_CUSTOM_SAIL, &g_customSailName);
         ini.GetString(CONFIG_CUSTOM_FLAG, &g_customFlagName);
         if (ini.GetInt(CONFIG_IS_SLOW_MACHINE, &value)) {
+#ifdef PIRATES_MODERN
+            // BenchmarkSystem sets the flag only when the device has no pixel shader 1.1 (it gives no timing verdict
+            // here), and DXVK and Metal always have it; so a saved 1 is an older build's timing verdict. It is dropped
+            // and the next save writes 0. The water and object detail it lowered stay as saved (Options).
+            g_bIsSlowMachine = false;
+#else
             g_bIsSlowMachine = value != 0;
+#endif
         }
         if (ini.GetInt(CONFIG_SKIP_INTRO, &value)) {
             g_bSkipIntro = value != 0;
@@ -547,16 +575,6 @@ void LoadConfigFile(const char* fileName) {
         if (ini.GetInt(CONFIG_SKIP_MOVIE, &value)) {
             g_bSkipMovie = value != 0;
         }
-#ifdef PIRATES_DC
-        // Director's Cut: the ambient flocks default to rare instead of never (Config.ini still overrides): dolphins
-        // 1 in 1500 sailing ticks, at most 2; parrots near the coast 1 in 2500, at most 3 (FINDINGS 18).
-        g_maxDolphins = 2;
-        g_dolphinFreq = 1500;
-        g_dolphinsStartAt = 4;
-        g_maxGulls = 3;
-        g_gullFreq = 2500;
-        g_gullsEndAt = 1;
-#endif
         ini.GetInt(CONFIG_MAX_DOLPHINS, &g_maxDolphins);
         ini.GetInt(CONFIG_DOLPHIN_FREQ, &g_dolphinFreq);
         ini.GetInt(CONFIG_DOLPHINS_START_AT, &g_dolphinsStartAt);
@@ -615,6 +633,14 @@ void LoadConfigFile(const char* fileName) {
     }
     s_windowedWidth = g_windowWidth;
     s_windowedHeight = g_windowHeight;
+    if (g_windowMode == WMODE_Exclusive) {
+        // Exclusive starts at the desktop's size in pixels, as borderless does: the saved size is the windowed one.
+        int widths[1], heights[1];
+        if (SdlGetMonitorModeSizes(GetGameMonitor(), widths, heights, 1) > 0) {
+            g_windowWidth = widths[0];
+            g_windowHeight = heights[0];
+        }
+    }
 #endif
     g_frustumWindowWidth = g_windowWidth;
 }
@@ -670,7 +696,13 @@ void WriteConfigFile(const char* fileName) {
     path += fileName;
 #endif
     if (ini.Load(path.m_chars)) {
+#ifdef PIRATES_BUGFIX
+        // A file without the group (hand-edited, or the macOS folder picker's, which wrote only [Modern] GameFolder)
+        // gets it; SetGroup alone leaves no group and drops every setting below.
+        ini.AddGroup(CONFIG_GROUP);
+#else
         ini.SetGroup(CONFIG_GROUP);
+#endif
     } else {
         ini.AddGroup(CONFIG_GROUP);
     }
@@ -946,7 +978,18 @@ static void LoadModernOptions(IniFile* ini, const String& path) {
         missing = true;
     }
     g_bTrilinearFiltering = g_textureFiltering != TEXFILTER_Bilinear;
-    // Applied when the renderer is made (render/Renderer's CreateRenderer).
+    // Applied when the renderer is made (render/Renderer's CreateRenderer), as are the next two.
+    if (ini->GetInt(CONFIG_ANTIALIASING, &value)) {
+        g_antialiasing = ToAntialiasing(value);
+    } else {
+        missing = true;
+    }
+    if (ini->GetInt(CONFIG_SUPERSAMPLING, &value)) {
+        g_bSupersampling = value != 0;
+    } else {
+        missing = true;
+    }
+    ApplySupersampling();
     if (ini->GetInt(CONFIG_VSYNC, &value)) {
         g_bVsync = value != 0;
     } else {
@@ -1043,6 +1086,13 @@ static void LoadModernOptions(IniFile* ini, const String& path) {
     } else {
         missing = true;
     }
+    if (ini->GetInt(CONFIG_HEADPHONE_AUDIO, &value)) {
+        if (value >= 0 && value < HEADPHONE_AUDIO_COUNT) {
+            g_headphoneAudio = value;
+        }
+    } else {
+        missing = true;
+    }
 #endif
 #if defined(PIRATES_MACOS)
     float scale;
@@ -1073,6 +1123,8 @@ static void WriteModernOptions(IniFile* ini) {
     WriteConfigBool(ini, CONFIG_HUD_ANCHOR, g_bHudAnchor);
     WriteConfigBool(ini, CONFIG_SCENE_FADES, g_bSceneFades);
     WriteConfigInt(ini, CONFIG_TEXTURE_FILTERING, g_textureFiltering);
+    WriteConfigInt(ini, CONFIG_ANTIALIASING, g_antialiasing);
+    WriteConfigBool(ini, CONFIG_SUPERSAMPLING, g_bSupersampling);
     WriteConfigBool(ini, CONFIG_VSYNC, g_bVsync);
     WriteConfigInt(ini, CONFIG_FRAME_RATE_LIMIT, g_frameRateLimit);
     WriteConfigInt(ini, CONFIG_FIELD_OF_VIEW, g_fieldOfView);
@@ -1090,6 +1142,7 @@ static void WriteModernOptions(IniFile* ini) {
     WriteConfigInt(ini, CONFIG_DUEL_LENIENCY, g_duelLeniency);
 #if defined(PIRATES_LINUX) || defined(PIRATES_MACOS)
     WriteConfigBool(ini, CONFIG_STEAM_KEYBOARD, g_bSteamKeyboard);
+    WriteConfigInt(ini, CONFIG_HEADPHONE_AUDIO, g_headphoneAudio);
 #endif
 #if defined(PIRATES_MACOS)
     WriteConfigFloat(ini, CONFIG_RENDER_SCALE, g_renderScale);
@@ -1566,7 +1619,10 @@ void SetResolution(int width, int height) {
         if (g_windowMode == WMODE_Windowed) {
             FitWindowToResolution(width, height);
         } else if (g_windowMode == WMODE_Exclusive) {
-#if defined(PIRATES_LINUX) || defined(PIRATES_MACOS)
+#if defined(PIRATES_MACOS)
+            // The window takes the display mode of the back buffer's pixel size on its monitor.
+            SdlSetExclusiveFullscreen(SdlMonitorOfWindow(), width, height, !g_bHeadlessTest);
+#elif defined(PIRATES_LINUX)
             RECT monitor;
             if (!SdlGetMonitorRects(SdlMonitorOfWindow(), &monitor, NULL)) {
                 SetRect(&monitor, 0, 0, width, height);
@@ -1718,8 +1774,13 @@ void PiratesApp::OnActivate() {
     g_audioManager.Resume(true);
 #ifdef PIRATES_MODERN
     // The black frame covers the device's restore after an exclusive-mode switch; a windowed device is never lost
-    // on a switch, and the frame would only blink.
-    if (g_spSceneRoot != NULL && g_windowMode == WMODE_Exclusive) {
+    // on a switch, and the frame would only blink. macOS exclusive mode is a windowed device too.
+#if defined(PIRATES_MACOS)
+    const bool exclusiveDevice = false;
+#else
+    const bool exclusiveDevice = g_windowMode == WMODE_Exclusive;
+#endif
+    if (g_spSceneRoot != NULL && exclusiveDevice) {
 #else
     if (g_spSceneRoot != NULL) {
 #endif
@@ -1791,6 +1852,17 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
         return 1;
     }
     ResolveConfigPath();
+#endif
+#if defined(PIRATES_LINUX)
+    // DXVK throws out of Direct3DCreate9 when Vulkan is missing (first the shader check in LoadConfigFile) and nothing
+    // here catches it: ask before the first call, and say so.
+    if (!SdlVulkanUsable()) {
+        SdlMessageBox("Unable to initialize DirectX.\n\nThis version draws through DXVK (d3d9x64.dll), which needs a "
+                      "graphics card and driver with Vulkan 1.4 support, and no Vulkan loader or graphics device was "
+                      "found. Install or update the graphics driver (and its Vulkan loader, libvulkan) and try again.",
+                      "Initialization Error", MB_OK | MB_ICONERROR);
+        return 1;
+    }
 #endif
     LoadConfigFile(CONFIG_FILE_NAME);
 #ifdef PIRATES_MODERN
@@ -1869,7 +1941,13 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 #ifdef PIRATES_MODERN
     StartSteamPresence();
     // Borderless is a popup window (g_bFullscreen) over a windowed device: only exclusive mode makes a full-screen one.
+#if defined(PIRATES_MACOS)
+    // macOS: the window, not the device, takes the display (SdlSetExclusiveFullscreen): a windowed device on both
+    // renderers, as borderless has.
+    if (!InitEngine(g_app.m_hWnd, g_windowWidth, g_windowHeight, false, true)) {
+#else
     if (!InitEngine(g_app.m_hWnd, g_windowWidth, g_windowHeight, g_windowMode == WMODE_Exclusive, true)) {
+#endif
 #else
     if (!InitEngine(g_app.m_hWnd, g_windowWidth, g_windowHeight, g_bFullscreen, true)) {
 #endif
@@ -1900,6 +1978,10 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     CreateShortcut("KeyMap", (GetUserGameDirectory() + "KeyMap.ini").m_chars);
 #endif
     if (!g_bSkipIntro) {
+#if defined(PIRATES_MACOS)
+        // Activation arrives asynchronously after the window is raised, and a movie started before it is skipped.
+        WaitWhileInactive();
+#endif
         PlayBikMovie("Firaxis_Logo.bik", 1.0f);
         PlayBikMovie("Logos.bik", 1.0f);
     }

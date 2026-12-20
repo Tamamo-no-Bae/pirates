@@ -43,8 +43,8 @@ static void MarkDeliveryMissionShip(int missionIndex, int cityIndex)
 void SpawnDeliveryMissionsNearPlayer()
 {
 #ifdef PIRATES_BUGFIX
-    // A major city of the Indians or the Jesuits (a capture) counted past the original's five entries, over the stack.
-    int citiesPerNation[8] = { 0 };
+    // Indexed by the owner: an Indian or Jesuit major town (an edited save, a mod) wrote past the original's five.
+    int citiesPerNation[NATION_SLOTS] = { 0 };
 #else
     int citiesPerNation[NAT_Pirate + 1] = { 0 };
 #endif
@@ -72,7 +72,12 @@ void SpawnDeliveryMissionsNearPlayer()
 
     CityStats& city = g_cityStats[cityIndex];
     city.flags = city.flags | CF_HadMonthlyEvent;
+#ifdef PIRATES_BUGFIX
+    // An unowned town has no count (the original read [-1]) and no enemies to send.
+    bool invadable = city.nation != NAT_None && citiesPerNation[city.nation] > 2;
+#else
     bool invadable = citiesPerNation[city.nation] > 2;
+#endif
 #ifdef PIRATES_DC
     // Director's Cut: Pirate, Indian and Jesuit towns can always be invaded; any owner at war may invade.
     bool allOwners = IsDcEnabled(DC_AllOwners);
@@ -593,13 +598,22 @@ bool CheckIfOffTheMap(int xPosMed, int yPosMed, bool bForceLandingParty, bool bT
         return true;
     }
 
-    if (yPosMed >= s_landMinMed && xPosMed >= s_landMinMed && yPosMed <= s_landMaxYMed && xPosMed <= s_landMaxXMed) {
+#ifdef PIRATES_MODERN
+    // Gameplay fix: the original's eastern limit on land is the sea's south-eastern notch, west of Barbados (x 442000),
+    // so a party that landed there was put into the water off its west coast, again and again. The fix takes the sea's
+    // own edge, the notch included.
+    int landMaxXMed =
+        IsFixEnabled(FIX_BarbadosLanding) && yPosMed >= s_seaNotchYMed ? s_seaEdgeXMed : s_landMaxXMed;
+#else
+    const int landMaxXMed = s_landMaxXMed;
+#endif
+    if (yPosMed >= s_landMinMed && xPosMed >= s_landMinMed && yPosMed <= s_landMaxYMed && xPosMed <= landMaxXMed) {
         return false;
     }
     if (bTurnAroundAndNotifyUser) {
         for (int i = 0; i < s_landingPartySize; ++i) {
             g_landingParty.xPosHi[i] =
-                ClampInt(g_landingParty.xPosHi[i], s_landMinMed * HI_PER_MED, s_landMaxXMed * HI_PER_MED);
+                ClampInt(g_landingParty.xPosHi[i], s_landMinMed * HI_PER_MED, landMaxXMed * HI_PER_MED);
             g_landingParty.yPosHi[i] =
                 ClampInt(g_landingParty.yPosHi[i], s_landMinMed * HI_PER_MED, s_landMaxYMed * HI_PER_MED);
             g_landingParty.heading[i] += ANGLE_HALF_TURN;

@@ -389,8 +389,17 @@ void SpeakToMayor(int cityIndex)
 }
 
 #ifdef PIRATES_BUGFIX
-static const char* const s_abbotNothingNew = "'Peace be with you, my son. The brothers have no tasks for you at the moment, "
-                                             "but the Lord's work never ends.'";
+// The abbot's "nothing new" box, for the visits the original ended with no box at all. The line is the Director's Cut's
+// (the 2004 patch has the same one): the abbot may not have been visited this month, so not his "Back so soon?".
+static void ShowAbbotNothingNew()
+{
+    g_textFormatter.SetText("'Peace be with you, my son. The brothers have no tasks for you at the moment, "
+                            "but the Lord's work never ends.'");
+    WordWrap(32, 0);
+    g_leaderSceneAnimation = LEADER_ANIM_TRADER_GENERIC;
+    PlayLeaderMusic(S2D_Carib_Monk_GenFidget);
+    ShowLeaderBox(g_hudWidth / 12, g_hudHeight / 12);
+}
 #endif
 
 void SpeakToAbbot(int cityIndex)
@@ -468,16 +477,6 @@ void SpeakToAbbot(int cityIndex)
                 int cities[s_leaderColonyChoices];
                 int count = ListNearbyColonies(cityIndex, cities, " I will deliver them to @CITYNAME.\n",
                                                " I will escort them to @CITYNAME.\n");
-#ifdef PIRATES_BUGFIX
-                // With no colony in reach the original left without a word (the visit seemed to stall).
-                if (count == 0) {
-                    g_textFormatter.SetText(s_abbotNothingNew);
-                    WordWrap(32, 0);
-                    g_leaderSceneAnimation = LEADER_ANIM_TRADER_GENERIC;
-                    PlayLeaderMusic(S2D_Carib_Monk_GenFidget);
-                    ShowLeaderBox(g_hudWidth / 12, g_hudHeight / 12);
-                }
-#endif
                 if (count != 0) {
                     g_textFormatter.AppendText(" Their problems do not concern me.\n");
                     WordWrap(32, 0);
@@ -497,6 +496,12 @@ void SpeakToAbbot(int cityIndex)
                         ShowLeaderBox(g_hudWidth / 16, g_hudHeight / 8);
                     }
                 }
+#ifdef PIRATES_BUGFIX
+                // No colony to take the refugees to: the original showed nothing and the visit ended.
+                else {
+                    ShowAbbotNothingNew();
+                }
+#endif
                 StopLeaderMusic();
                 EndLeaderScene();
                 return;
@@ -524,16 +529,14 @@ void SpeakToAbbot(int cityIndex)
                 g_textFormatter.SetText("As you wish captain @PCNAME.\n", g_playerName);
                 ShowLeaderBox(g_hudWidth / 16, g_hudHeight / 12);
             }
-#ifdef PIRATES_BUGFIX
-        } else {
-            // The mission's errand still under way: the original left without a word.
-            g_textFormatter.SetText(s_abbotNothingNew);
-            WordWrap(32, 0);
-            g_leaderSceneAnimation = LEADER_ANIM_TRADER_GENERIC;
-            PlayLeaderMusic(S2D_Carib_Monk_GenFidget);
-            ShowLeaderBox(g_hudWidth / 12, g_hudHeight / 12);
-#endif
         }
+#ifdef PIRATES_BUGFIX
+        // The abbot's last errand still under way (or ended elsewhere): the original showed nothing and the visit
+        // ended.
+        else {
+            ShowAbbotNothingNew();
+        }
+#endif
     }
     EndLeaderScene();
     StopLeaderMusic();

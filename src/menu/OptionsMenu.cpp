@@ -2,6 +2,9 @@
 
 #include <string.h>
 
+#if defined(PIRATES_LINUX) || defined(PIRATES_MACOS)
+#include <miles_ext.h>
+#endif
 #include <NiDX9Renderer.h>
 #include <NiDX9SystemDesc.h>
 #include <NiSourceTexture.h>
@@ -181,6 +184,10 @@ static __forceinline bool IsOptionRowShown(int row)
 #ifdef PIRATES_MODERN
     case OPT_Monitor:
         return s_monitorCount > 1;
+#if defined(PIRATES_LINUX) || defined(PIRATES_MACOS)
+    case OPT_HeadphoneAudio:
+        return MilesHeadphoneAudioAvailable();
+#endif
     case OPT_ControllerLayout:
     case OPT_DeadZone:
     case OPT_DeadZoneShape:
@@ -297,9 +304,25 @@ int BuildModeList(DisplayMode** table)
         }
     }
     // The adapter's modes, the size in use and the end marker.
+#if defined(PIRATES_MACOS)
+    // macOS: the monitor's sizes in pixels from SDL (SdlGetMonitorModeSizes), the desktop's first, the same on both
+    // renderers: the adapter lists SDL's sizes in points, and what each renderer reports for a HiDPI mode differs.
+    int macWidths[256];
+    int macHeights[256];
+    adapterModes = SdlGetMonitorModeSizes(GetGameMonitor(), macWidths, macHeights, 256);
+#endif
     DisplayMode* modes = new DisplayMode[adapterModes + 2];
     int count = 0;
     for (unsigned int i = 0; i < adapterModes; i++) {
+#if defined(PIRATES_MACOS)
+        if (macWidths[i] < 640 || macHeights[i] < 480) {
+            continue;
+        }
+        DisplayMode candidate;
+        candidate.adapterMode = 0xffffffff;
+        candidate.width = macWidths[i];
+        candidate.height = macHeights[i];
+#else
         const NiDX9AdapterDesc::ModeDesc* mode = adapter->GetMode(i);
         if (mode == NULL || mode->m_eD3DFormat != D3DFMT_X8R8G8B8 || mode->m_uiWidth < 640 || mode->m_uiHeight < 480) {
             continue;
@@ -308,6 +331,7 @@ int BuildModeList(DisplayMode** table)
         candidate.adapterMode = i;
         candidate.width = mode->m_uiWidth;
         candidate.height = mode->m_uiHeight;
+#endif
         int at = count;
         while (at > 0 && IsDisplayModeBefore(candidate, modes[at - 1])) {
             at--;
@@ -345,7 +369,15 @@ int BuildModeList(DisplayMode** table)
         int dmPelsHeight;
         int rate;
     } desktop;
+#if defined(PIRATES_MACOS)
+    // The desktop's size in pixels (the first the list was made of).
+    desktop.rate = 0;
+    desktop.dmPelsWidth = adapterModes > 0 ? macWidths[0] : 0;
+    desktop.dmPelsHeight = adapterModes > 0 ? macHeights[0] : 0;
+    if (adapterModes > 0) {
+#else
     if (SdlGetDesktopMode(NULL, &desktop.dmPelsWidth, &desktop.dmPelsHeight, &desktop.rate)) {
+#endif
 #else
     DEVMODEA desktop;
     memset(&desktop, 0, sizeof(desktop));
@@ -439,6 +471,9 @@ void SetOptionLabel(int row)
     case OPT_TextureFiltering:
         g_textFormatter.SetText("Texture Filtering");
         break;
+    case OPT_Antialiasing:
+        g_textFormatter.SetText("Antialiasing");
+        break;
     case OPT_VSync:
         g_textFormatter.SetText("Vertical Sync");
         break;
@@ -474,6 +509,11 @@ void SetOptionLabel(int row)
     case OPT_3DSoundDriver:
         g_textFormatter.SetText("3D Sound Driver");
         break;
+#if defined(PIRATES_LINUX) || defined(PIRATES_MACOS)
+    case OPT_HeadphoneAudio:
+        g_textFormatter.SetText("3D Headphone Audio");
+        break;
+#endif
     case OPT_ExitAudioSettings:
         g_textFormatter.SetText("Exit Audio Settings");
         break;
@@ -657,8 +697,13 @@ bool IsOptionDisabled(int row)
         return !s_hasCustomEmblems;
 #ifdef PIRATES_MODERN
     case OPT_Gamma:
-        // The gamma ramp works on a full-screen device only (render/Renderer's SetGamma).
+        // The gamma ramp works on a full-screen device only (render/Renderer's SetGamma). On macOS exclusive full
+        // screen is a windowed device (SdlSetExclusiveFullscreen), so it never works.
+#if defined(PIRATES_MACOS)
+        return true;
+#else
         return g_windowMode != WMODE_Exclusive;
+#endif
     case OPT_ClipCursor:
         // A window's cursor is never confined (platform/Application's ClipCursorToWindow).
         return g_windowMode == WMODE_Windowed;
@@ -713,10 +758,20 @@ void DrawOptionValue(int row, NiPointer<FxWidget>* widgets, int x, int y)
         g_textFormatter.SetText(GetTextureFilteringName(g_textureFiltering));
         g_hudTextSize = 100;
         DrawHudText(NULL, g_strBuffer, x, y, 100, 0xffffffff, HUD_ALIGN_LEFT, -1, 0);
+    } else if (row == OPT_Antialiasing) {
+        g_textFormatter.SetText(GetAntialiasingName());
+        g_hudTextSize = 100;
+        DrawHudText(NULL, g_strBuffer, x, y, 100, 0xffffffff, HUD_ALIGN_LEFT, -1, 0);
     } else if (row == OPT_FrameRateLimit) {
         g_textFormatter.SetText(GetFrameRateLimitName(g_frameRateLimit));
         g_hudTextSize = 100;
         DrawHudText(NULL, g_strBuffer, x, y, 100, 0xffffffff, HUD_ALIGN_LEFT, -1, 0);
+#if defined(PIRATES_LINUX) || defined(PIRATES_MACOS)
+    } else if (row == OPT_HeadphoneAudio) {
+        g_textFormatter.SetText(GetHeadphoneAudioName(g_headphoneAudio));
+        g_hudTextSize = 100;
+        DrawHudText(NULL, g_strBuffer, x, y, 100, 0xffffffff, HUD_ALIGN_LEFT, -1, 0);
+#endif
     } else if (row == OPT_Aging || row == OPT_ShotSpeed || row == OPT_PromotionDifficulty
                || row == OPT_AttackCostsRank) {
         const char* value;
@@ -1766,11 +1821,57 @@ void RunOptionsPage(bool filesEnabled)
             ClipCursorToWindow(g_app.m_hWnd, true);
             QueuePlaySound2D(S2D_Generic_IFCheckBoxClick, -1, -1, -1, NULL, -1.0f, -1);
             break;
+        case INPUT_KEY_REGION + OPT_Antialiasing: {
+            // The choices the device has, one per line; the samples apply at once (a device reset), supersampling from
+            // the next start. Written to Config.ini when the page closes.
+            PlayMenuSound(MNS_Select2);
+            g_textFormatter.SetText("Select the Antialiasing\n");
+            const AntialiasingChoice* offered[ANTIALIASING_CHOICES];
+            int offeredCount = 0;
+            for (int i = 0; i < ANTIALIASING_CHOICES; i++) {
+                if (!IsAntialiasingSupported(g_antialiasingChoices[i].samples)) {
+                    continue;
+                }
+                offered[offeredCount++] = &g_antialiasingChoices[i];
+                strcat(g_strBuffer, " ");
+                strcat(g_strBuffer, g_antialiasingChoices[i].name);
+                strcat(g_strBuffer, "\n");
+            }
+            SetPauseMenuWidgetsHidden(g_pPauseMenu, true);
+            g_hudTextSize = 100;
+            g_clickRegionCount = 0;
+            int choice = ShowMessageBox(g_hudWidth / 4, g_hudHeight / 8 + 1, "pauseMenuBG.dds", 0,
+                                        MESSAGE_BOX_NO_TIMEOUT, NULL, NULL, -1, 0, 0);
+            if (choice >= 0 && choice < offeredCount && SetAntialiasing(*offered[choice])) {
+                g_textFormatter.SetText("You must restart the game for this\nsetting to take full effect.\n");
+                WordWrap(48, 0);
+                g_clickRegionCount = 0;
+                ShowMessageBox(g_hudWidth / 4 + 16, g_hudHeight / 4 + 1, "pauseMenuBG.dds", 0, MESSAGE_BOX_NO_TIMEOUT,
+                               NULL, NULL, -1, 0, 0);
+            }
+            SetPauseMenuWidgetsHidden(g_pPauseMenu, false);
+            break;
+        }
         case INPUT_KEY_REGION + OPT_VSync:
             // A device reset, at once; written to Config.ini when the page closes.
             SetVsync(!g_bVsync);
             QueuePlaySound2D(S2D_Generic_IFCheckBoxClick, -1, -1, -1, NULL, -1.0f, -1);
             break;
+#if defined(PIRATES_LINUX) || defined(PIRATES_MACOS)
+        case INPUT_KEY_REGION + OPT_HeadphoneAudio:
+            // The next mode (Off and On; on the Mac Off, Apple Spatial and HRTF); the back end is chosen when the audio
+            // driver opens, so the next start. Written to Config.ini when the page closes.
+            PlayMenuSound(MNS_CheckBoxClick);
+            g_textFormatter.SetText("You must restart the game for this\nsetting to take full effect.\n");
+            WordWrap(48, 0);
+            SetPauseMenuWidgetsHidden(g_pPauseMenu, true);
+            g_clickRegionCount = 0;
+            ShowMessageBox(g_hudWidth / 4 + 16, g_hudHeight / 4 + 1, "pauseMenuBG.dds", 0, MESSAGE_BOX_NO_TIMEOUT,
+                           NULL, NULL, -1, 0, 0);
+            g_headphoneAudio = NextHeadphoneAudio(g_headphoneAudio);
+            SetPauseMenuWidgetsHidden(g_pPauseMenu, false);
+            break;
+#endif
         case INPUT_KEY_REGION + OPT_FrameRateLimit: {
             // One limit per line; the one taken applies at once and is written to Config.ini when the page closes.
             PlayMenuSound(MNS_Select2);

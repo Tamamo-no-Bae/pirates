@@ -305,7 +305,12 @@ float g_masterVolume = 1.0f;
 float g_musicVolume = 1.0f;
 float g_sfxVolume = 1.0f;
 float g_danceVolume = 1.0f;
+#ifdef PIRATES_MODERN
+// The highest water detail for a Config.ini that has none saved (a saved WaterDetail still wins).
+int g_waterDetail = 3;
+#else
 int g_waterDetail = 2;
+#endif
 int g_worldDetail = 5;
 int g_objectDetail = 2;
 bool g_bFullscreen = true;
@@ -433,12 +438,22 @@ int g_nFoodTenthTonsExtra;
 int g_bRealShipBattle;
 int g_sneakHints;
 int g_sneakVariant;
+#ifdef PIRATES_MODERN
+// The sea life is on for a Config.ini that has none of these keys (a saved one, 0 included, still wins).
+int g_maxDolphins = 3;
+int g_dolphinFreq = 600;
+int g_dolphinsStartAt = 3;
+int g_maxGulls = 3;
+int g_gullFreq = 300;
+int g_gullsEndAt = 2;
+#else
 int g_maxDolphins;
 int g_dolphinFreq;
 int g_dolphinsStartAt;
 int g_maxGulls;
 int g_gullFreq;
 int g_gullsEndAt;
+#endif
 int g_inputLogTimeStampIndex;
 char g_bSkipMovie;
 char g_bCanadian;
